@@ -3,8 +3,14 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n client,server -c cyan,magenta \"npm:dev:client\" \"npm:dev:server\"",
+    "dev:client": "vite",
+    "dev:server": "node --env-file-if-exists=.env.local --watch server/src/index.ts",
+    "start:server": "node --env-file-if-exists=.env.local server/src/index.ts",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -12,6 +18,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "fastify": "^5.12.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "8.5.2"
@@ -23,6 +30,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.1.0",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
