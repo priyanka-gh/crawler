@@ -1,1 +1,60 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans:
+    "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  /* Only for literal strings the user reads or types: URLs and CSS selectors. */
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-ground: #f2f4f3;
+  --color-panel: #ffffff;
+  --color-ink: #17262e;
+  --color-muted: #5b6b73;
+  --color-line: #d3dadc;
+
+  /* Page outcomes; also the accent (signal) for actions. */
+  --color-signal: #0f6e78;
+  --color-signal-deep: #0b545c;
+  --color-skip: #b7791f;
+  --color-fail: #b42339;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-signal);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea,
+  select {
+    &:focus-visible {
+      outline-offset: 0;
+    }
+  }
+}
+
+/* The one moving part: each page's block arriving in the strata view. */
+@keyframes block-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+.block-arrive {
+  animation: block-arrive 260ms cubic-bezier(0.2, 0.8, 0.3, 1.2) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-arrive {
+    animation: none;
+  }
+}

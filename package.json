@@ -18,6 +18,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
     "cheerio": "^1.2.0",
     "fastify": "^5.12.9",
     "react": "^19.3.1",

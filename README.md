@@ -12,12 +12,16 @@ A React and TypeScript app built with Vite and organised by feature.
 - `npm run lint`: check the code with ESLint
 - `npm run format`: format every file with Prettier
 
+## Using the app
+
+Run `npm run dev` and open the address Vite prints. Start a crawl from the form on the home page: give it start URLs and, optionally, fields to extract with CSS selectors. The crawl's page updates live while it runs. It shows the pages found at each link depth and a searchable results table, and you can stop the crawl or export its results as CSV or JSON.
+
 ## Where things go
 
 - `src/app/`: the `App` component and the routes (`routes.tsx`)
 - `src/components/`: components shared by several features
 - `src/hooks/`: hooks shared by several features
-- `src/features/`: one folder per feature, with its own components, hooks and services
+- `src/features/`: one folder per feature, with its own components, hooks and services (`crawls` is the only one so far)
 - `src/styles/`: global styles
 - `server/`: the crawler API server (Fastify), run directly by Node with no build step
 
