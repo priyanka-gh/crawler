@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "language": "typescript",
+  "architecture": "feature-based",
+  "styling": "tailwind",
+  "paths": {
+    "components": "src/components",
+    "hooks": "src/hooks",
+    "features": "src/features"
+  },
+  "testing": {
+    "framework": "none",
+    "generateTests": false
+  },
+  "rules": {
+    "layers": "warning",
+    "entry": "warning",
+    "siblings": "warning",
+    "placement": "warning",
+    "naming": "warning"
+  }
+}
