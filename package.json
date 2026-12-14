@@ -4,27 +4,33 @@
   "version": "0.0.0",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.19"
   },
   "scripts": {
     "dev": "concurrently -k -n client,server -c cyan,magenta \"npm:dev:client\" \"npm:dev:server\"",
     "dev:client": "vite",
     "dev:server": "node --env-file-if-exists=.env.local --watch server/src/index.ts",
+    "start": "node server/src/index.ts",
     "start:server": "node --env-file-if-exists=.env.local server/src/index.ts",
+    "users": "node --env-file-if-exists=.env.local server/src/cli/users.ts",
     "build": "tsc -b && vite build",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "lint": "eslint .",
     "preview": "vite preview",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "cheerio": "^1.2.0",
     "fastify": "^5.12.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router": "8.5.2"
+    "react-router": "8.5.2",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -43,6 +49,7 @@
     "tailwindcss": "4.3.5",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.72.1",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "vitest": "^5.1.2"
   }
 }

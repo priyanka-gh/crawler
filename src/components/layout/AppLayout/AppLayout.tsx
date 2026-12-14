@@ -1,4 +1,5 @@
-import { Link, Outlet } from "react-router";
+import type { ReactNode } from "react";
+import { Link } from "react-router";
 
 /** Three stacked rows of blocks: the strata view in miniature. */
 function Mark() {
@@ -14,11 +15,17 @@ function Mark() {
   );
 }
 
-export function AppLayout() {
+export interface AppLayoutProps {
+  /** Shown at the right of the header, e.g. who is signed in. */
+  account?: ReactNode;
+  children: ReactNode;
+}
+
+export function AppLayout({ account, children }: AppLayoutProps) {
   return (
     <div className="min-h-screen">
       <header className="border-b border-line bg-panel">
-        <div className="mx-auto flex max-w-6xl items-center px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Link
             to="/"
             className="flex items-center gap-2 rounded-sm text-lg font-bold tracking-tight"
@@ -26,10 +33,11 @@ export function AppLayout() {
             <Mark />
             Crawler
           </Link>
+          {account}
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
-        <Outlet />
+        {children}
       </main>
     </div>
   );

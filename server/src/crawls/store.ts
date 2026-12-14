@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type {
   Crawl,
   CrawlSettings,
@@ -43,40 +41,12 @@ const COLUMN_FOR: Record<keyof CrawlChanges, string> = {
   error: "error",
 };
 
-/** Crawls and their page results, kept in SQLite (Node's built-in node:sqlite). */
+/** Crawls and their page results, kept in SQLite. Every crawl belongs to one user. */
 export class CrawlStore {
-  private db: DatabaseSync;
+  private readonly db: DatabaseSync;
 
-  constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE IF NOT EXISTS crawls (
-        id TEXT PRIMARY KEY,
-        status TEXT NOT NULL,
-        settings TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        started_at TEXT,
-        finished_at TEXT,
-        pages_crawled INTEGER NOT NULL DEFAULT 0,
-        error TEXT
-      );
-      CREATE TABLE IF NOT EXISTS page_results (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        crawl_id TEXT NOT NULL REFERENCES crawls(id) ON DELETE CASCADE,
-        url TEXT NOT NULL,
-        final_url TEXT,
-        depth INTEGER NOT NULL,
-        status_code INTEGER,
-        content_type TEXT,
-        fetched_at TEXT NOT NULL,
-        fields TEXT NOT NULL,
-        error TEXT
-      );
-      CREATE INDEX IF NOT EXISTS page_results_crawl ON page_results (crawl_id, seq);
-    `);
+  constructor(db: DatabaseSync) {
+    this.db = db;
   }
 
   /**
@@ -93,7 +63,7 @@ export class CrawlStore {
     return Number(result.changes);
   }
 
-  create(settings: CrawlSettings): Crawl {
+  create(settings: CrawlSettings, ownerId: string): Crawl {
     const crawl: Crawl = {
       id: randomUUID(),
       status: "queued",
@@ -106,23 +76,60 @@ export class CrawlStore {
     };
     this.db
       .prepare(
-        `INSERT INTO crawls (id, status, settings, created_at) VALUES (?, ?, ?, ?)`,
+        `INSERT INTO crawls (id, status, settings, created_at, owner_id)
+         VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(crawl.id, crawl.status, JSON.stringify(settings), crawl.createdAt);
+      .run(
+        crawl.id,
+        crawl.status,
+        JSON.stringify(settings),
+        crawl.createdAt,
+        ownerId,
+      );
     return crawl;
   }
 
-  list(): Crawl[] {
+  /** One user's crawls, newest first. */
+  list(ownerId: string): Crawl[] {
     const rows = this.db
-      .prepare(`SELECT * FROM crawls ORDER BY created_at DESC`)
-      .all() as unknown as CrawlRow[];
+      .prepare(
+        `SELECT * FROM crawls WHERE owner_id = ? ORDER BY created_at DESC`,
+      )
+      .all(ownerId) as unknown as CrawlRow[];
     return rows.map(toCrawl);
   }
 
-  get(id: string): Crawl | undefined {
-    const row = this.db.prepare(`SELECT * FROM crawls WHERE id = ?`).get(id) as
-      CrawlRow | undefined;
+  /** A crawl by id; with `ownerId`, only if that user owns it. */
+  get(id: string, ownerId?: string): Crawl | undefined {
+    const row = (
+      ownerId === undefined
+        ? this.db.prepare(`SELECT * FROM crawls WHERE id = ?`).get(id)
+        : this.db
+            .prepare(`SELECT * FROM crawls WHERE id = ? AND owner_id = ?`)
+            .get(id, ownerId)
+    ) as CrawlRow | undefined;
     return row && toCrawl(row);
+  }
+
+  /** Queued or running crawls, for one user or (without `ownerId`) everyone. */
+  countActive(ownerId?: string): number {
+    const sql = `SELECT COUNT(*) AS n FROM crawls WHERE status IN ('queued', 'running')`;
+    const row = (
+      ownerId === undefined
+        ? this.db.prepare(sql).get()
+        : this.db.prepare(`${sql} AND owner_id = ?`).get(ownerId)
+    ) as { n: number };
+    return row.n;
+  }
+
+  /** Crawls a user started at or after `sinceIso`. */
+  countCreatedSince(ownerId: string, sinceIso: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM crawls WHERE owner_id = ? AND created_at >= ?`,
+      )
+      .get(ownerId, sinceIso) as { n: number };
+    return row.n;
   }
 
   update(id: string, changes: CrawlChanges): void {
@@ -180,10 +187,6 @@ export class CrawlStore {
       )
       .all(crawlId, limit, offset) as unknown as ResultRow[];
     return { items: rows.map(toPageResult), total };
-  }
-
-  close(): void {
-    this.db.close();
   }
 }
 

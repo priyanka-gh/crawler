@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
+import type { CrawlerConfig, Limits } from "../config.ts";
 import { checkSelector } from "../crawler/extract.ts";
+import { assertPublicHost } from "../crawler/network.ts";
 import type { CrawlRunner } from "../crawler/runner.ts";
 import { normalizeUrl } from "../crawler/url.ts";
+import { currentUser } from "../users/auth.ts";
 import type { CrawlStore } from "./store.ts";
 import type { CrawlRequest, CrawlSettings, FieldRule } from "./types.ts";
 
@@ -72,16 +75,39 @@ const resultsSchema = {
 } as const;
 
 /** Turns a request body into settings, or returns the problems with it. */
+interface Policy {
+  maxPagesPerCrawl: number;
+  allowPrivateNetworks: boolean;
+}
+
 function toSettings(
   body: CrawlRequest,
+  policy: Policy,
 ): { settings: CrawlSettings } | { problems: string[] } {
   const problems: string[] = [];
 
   const startUrls: string[] = [];
   for (const raw of body.startUrls) {
     const url = normalizeUrl(raw);
-    if (url && /^https?:\/\//i.test(raw.trim())) startUrls.push(url);
-    else problems.push(`Not an absolute http(s) URL: ${raw}`);
+    if (!url || !/^https?:\/\//i.test(raw.trim())) {
+      problems.push(`Not an absolute http(s) URL: ${raw}`);
+      continue;
+    }
+    if (!policy.allowPrivateNetworks) {
+      try {
+        assertPublicHost(new URL(url));
+      } catch {
+        problems.push(`Private and local addresses can't be crawled: ${raw}`);
+        continue;
+      }
+    }
+    startUrls.push(url);
+  }
+
+  if (body.maxPages !== undefined && body.maxPages > policy.maxPagesPerCrawl) {
+    problems.push(
+      `The page limit can be at most ${policy.maxPagesPerCrawl} on this server`,
+    );
   }
 
   const fields = body.fields ?? DEFAULTS.fields;
@@ -101,7 +127,8 @@ function toSettings(
     settings: {
       startUrls: [...new Set(startUrls)],
       maxDepth: body.maxDepth ?? DEFAULTS.maxDepth,
-      maxPages: body.maxPages ?? DEFAULTS.maxPages,
+      maxPages:
+        body.maxPages ?? Math.min(DEFAULTS.maxPages, policy.maxPagesPerCrawl),
       sameDomain: body.sameDomain ?? DEFAULTS.sameDomain,
       concurrency: body.concurrency ?? DEFAULTS.concurrency,
       delayMs: body.delayMs ?? DEFAULTS.delayMs,
@@ -110,35 +137,94 @@ function toSettings(
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Why a user can't start another crawl right now, or null if they can. */
+function limitProblem(
+  store: CrawlStore,
+  limits: Limits,
+  userId: string,
+): { code: number; message: string } | null {
+  const active = store.countActive(userId);
+  if (active >= limits.activeCrawlsPerUser) {
+    return {
+      code: 429,
+      message: `You already have ${active} crawls running, the most allowed at once. Stop one or wait for it to finish.`,
+    };
+  }
+  const since = new Date(Date.now() - DAY_MS).toISOString();
+  if (store.countCreatedSince(userId, since) >= limits.crawlsPerUserPerDay) {
+    return {
+      code: 429,
+      message: `You've started ${limits.crawlsPerUserPerDay} crawls in the last 24 hours, the most allowed. Try again later.`,
+    };
+  }
+  if (store.countActive() >= limits.activeCrawlsTotal) {
+    return {
+      code: 503,
+      message:
+        "The server is busy with other people's crawls. Try again in a few minutes.",
+    };
+  }
+  return null;
+}
+
 export function registerCrawlRoutes(
   app: FastifyInstance,
-  store: CrawlStore,
-  runner: CrawlRunner,
+  {
+    store,
+    runner,
+    limits,
+    crawler,
+  }: {
+    store: CrawlStore;
+    runner: CrawlRunner;
+    limits: Limits;
+    crawler: CrawlerConfig;
+  },
 ) {
+  const policy: Policy = {
+    maxPagesPerCrawl: limits.maxPagesPerCrawl,
+    allowPrivateNetworks: crawler.allowPrivateNetworks,
+  };
+
   app.post<{ Body: CrawlRequest }>(
     "/api/crawls",
     { schema: createCrawlSchema },
     async (request, reply) => {
-      const parsed = toSettings(request.body);
+      const user = currentUser(request);
+      const parsed = toSettings(request.body, policy);
       if ("problems" in parsed) {
         return reply.code(400).send({
           error: "Bad Request",
           message: parsed.problems.join("; "),
         });
       }
-      const crawl = store.create(parsed.settings);
+      // Checking and creating happen in one synchronous step, so two requests
+      // can't both slip under a limit.
+      const limit = limitProblem(store, limits, user.id);
+      if (limit) {
+        return reply.code(limit.code).send({
+          error:
+            limit.code === 429 ? "Too Many Requests" : "Service Unavailable",
+          message: limit.message,
+        });
+      }
+      const crawl = store.create(parsed.settings, user.id);
       runner.start(crawl);
       return reply.code(201).send(store.get(crawl.id));
     },
   );
 
-  app.get("/api/crawls", async () => ({ items: store.list() }));
+  app.get("/api/crawls", async (request) => ({
+    items: store.list(currentUser(request).id),
+  }));
 
   app.get<{ Params: { id: string } }>(
     "/api/crawls/:id",
     { schema: idParamsSchema },
     async (request, reply) => {
-      const crawl = store.get(request.params.id);
+      const crawl = store.get(request.params.id, currentUser(request).id);
       if (!crawl) return reply.code(404).send(notFound(request.params.id));
       return crawl;
     },
@@ -148,7 +234,7 @@ export function registerCrawlRoutes(
     "/api/crawls/:id/cancel",
     { schema: idParamsSchema },
     async (request, reply) => {
-      const crawl = store.get(request.params.id);
+      const crawl = store.get(request.params.id, currentUser(request).id);
       if (!crawl) return reply.code(404).send(notFound(request.params.id));
       if (!runner.cancel(crawl.id)) {
         return reply.code(409).send({
@@ -169,7 +255,9 @@ export function registerCrawlRoutes(
     { schema: resultsSchema },
     async (request, reply) => {
       const { id } = request.params;
-      if (!store.get(id)) return reply.code(404).send(notFound(id));
+      if (!store.get(id, currentUser(request).id)) {
+        return reply.code(404).send(notFound(id));
+      }
       const { offset, limit } = request.query;
       return { ...store.getResults(id, { offset, limit }), offset, limit };
     },
