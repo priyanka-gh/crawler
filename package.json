@@ -18,6 +18,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "cheerio": "^1.2.0",
     "fastify": "^5.12.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

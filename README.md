@@ -25,16 +25,47 @@ In development Vite forwards every `/api` request to the server, so the frontend
 
 ## API
 
-| Method | Path                      | Purpose                                              |
-| ------ | ------------------------- | ---------------------------------------------------- |
-| GET    | `/api/health`             | Liveness check                                       |
-| POST   | `/api/crawls`             | Start a crawl: `{ startUrls, maxDepth?, maxPages? }` |
-| GET    | `/api/crawls`             | List crawls, newest first                            |
-| GET    | `/api/crawls/:id`         | One crawl's status                                   |
-| GET    | `/api/crawls/:id/results` | Pages crawled so far                                 |
+| Method | Path                      | Purpose                                        |
+| ------ | ------------------------- | ---------------------------------------------- |
+| GET    | `/api/health`             | Liveness check                                 |
+| POST   | `/api/crawls`             | Start a crawl (body below); it runs at once    |
+| GET    | `/api/crawls`             | List crawls, newest first                      |
+| GET    | `/api/crawls/:id`         | One crawl's status and page count              |
+| POST   | `/api/crawls/:id/cancel`  | Stop a running crawl                           |
+| GET    | `/api/crawls/:id/results` | Page results, paged with `?offset=0&limit=100` |
 
-Crawls are kept in memory and stay `queued` until the crawl engine (phase 2) exists.
+Start a crawl with:
 
-Code outside a feature should import it only through the feature's `index.ts`. Styling uses Tailwind CSS utility classes. Import across folders with `@/`, for example `@/features/home`.
+```json
+{
+  "startUrls": ["https://example.com/"],
+  "maxDepth": 2,
+  "maxPages": 100,
+  "sameDomain": true,
+  "concurrency": 4,
+  "delayMs": 1000,
+  "fields": [
+    { "name": "title", "selector": "title" },
+    { "name": "price", "selector": ".price" },
+    {
+      "name": "images",
+      "selector": "img",
+      "attribute": "src",
+      "multiple": true
+    }
+  ]
+}
+```
 
-`react-architect.json` records these conventions for the React Architect VS Code extension.
+Only `startUrls` is required; the other values shown are the defaults, except `fields`, which defaults to the page title. Unknown keys are rejected.
+
+## How the crawler behaves
+
+- Crawls breadth-first from the start URLs, up to `maxDepth` links away and `maxPages` results in total. Every URL is normalised (no fragment, default port or empty query) and fetched once.
+- With `sameDomain`, only links to the start URLs' sites are followed (`www.` is ignored).
+- Reads each site's `robots.txt` first and never fetches disallowed URLs. If `robots.txt` answers 5xx or can't be reached, the site is treated as fully disallowed (RFC 9309). A `Crawl-delay` above `delayMs` is honoured, up to 60 seconds.
+- Links marked `rel="nofollow"`, and every link on a page with `<meta name="robots" content="nofollow">`, are not followed.
+- Requests to one host start at least `delayMs` apart; at most `concurrency` run at once.
+- Each request times out after 15 seconds and is retried twice, with backoff, on timeouts, network errors, 408, 429 and 5xx. `Retry-After` is honoured up to 30 seconds.
+- Only HTML is parsed; other content types are recorded without fields. Bodies over 5 MB are cut off.
+- Crawls and results are stored in SQLite at `data/crawler.db` (Node's built-in `node:sqlite`). A crawl that was running when the server stopped is marked `failed`, because crawls don't resume.
