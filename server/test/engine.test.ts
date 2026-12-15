@@ -26,7 +26,12 @@ async function crawl(
       fields: [{ name: "title", selector: "title" }],
       ...settings,
     },
-    { config, onResult: (result) => results.push(result) },
+    {
+      config,
+      onResult: (result) => {
+        results.push(result);
+      },
+    },
     signal,
   );
   const byPath = Object.fromEntries(

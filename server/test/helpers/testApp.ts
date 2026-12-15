@@ -35,6 +35,7 @@ export function testConfig(
     host: "127.0.0.1",
     trustProxy: false,
     databasePath,
+    databaseAuthToken: undefined,
     staticDir: null,
     crawler: {
       ...DEFAULT_CRAWLER_CONFIG,
@@ -51,12 +52,11 @@ export function testConfig(
 }
 
 /** Adds users straight to the database and returns their tokens. */
-export function addUsers(databasePath: string, ...names: string[]) {
-  const db = openDatabase(databasePath);
+export async function addUsers(databasePath: string, ...names: string[]) {
+  const db = await openDatabase(databasePath);
   const users = new UserStore(db);
-  const tokens = Object.fromEntries(
-    names.map((name) => [name, users.add(name).token]),
-  );
+  const tokens: Record<string, string> = {};
+  for (const name of names) tokens[name] = (await users.add(name)).token;
   db.close();
   return tokens;
 }
@@ -72,13 +72,13 @@ export async function startTestApp(
   overrides: Parameters<typeof testConfig>[1] = {},
 ) {
   const database = tempDatabase();
-  const tokens = addUsers(database.path, "alice", "bob");
+  const tokens = await addUsers(database.path, "alice", "bob");
   const app = buildApp(testConfig(database.path, overrides));
   await app.ready();
 
   /** `as`: a user's name, a raw token, or null for no Authorization header. */
   const call = async (
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     url: string,
     { as = "alice", body }: { as?: string | null; body?: object } = {},
   ): Promise<ApiResponse> => {

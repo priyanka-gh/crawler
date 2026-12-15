@@ -5,7 +5,7 @@ import { loadConfig, type ServerConfig } from "./config.ts";
 import { CrawlRunner } from "./crawler/runner.ts";
 import { registerCrawlRoutes } from "./crawls/routes.ts";
 import { CrawlStore } from "./crawls/store.ts";
-import { openDatabase } from "./db.ts";
+import { connectDatabase, prepareDatabase } from "./db.ts";
 import { registerAuth } from "./users/auth.ts";
 import { UserStore } from "./users/store.ts";
 
@@ -37,23 +37,40 @@ export function buildApp(
     ...options,
   });
 
-  const db = openDatabase(config.databasePath);
+  const db = connectDatabase(config.databasePath, config.databaseAuthToken);
   const users = new UserStore(db);
   const store = new CrawlStore(db);
   const runner = new CrawlRunner(store, config.crawler, app.log);
 
-  if (config.users) {
-    users.syncFrom(config.users);
-    app.log.info(
-      { count: config.users.length },
-      "sign-in list loaded from CRAWLER_USERS",
-    );
-  }
-
-  const interrupted = store.failInterrupted();
-  if (interrupted > 0) {
-    app.log.warn({ count: interrupted }, "marked interrupted crawls as failed");
-  }
+  // Runs before the server accepts any request.
+  app.addHook("onReady", async () => {
+    try {
+      await prepareDatabase(db, config.databasePath);
+    } catch (error) {
+      // Never log the address in full: a URL could carry credentials.
+      const where = /^[a-z]+:\/\//i.test(config.databasePath)
+        ? new URL(config.databasePath).host
+        : config.databasePath;
+      throw new Error(
+        `Couldn't open the database at ${where}. Check DATABASE_URL and DATABASE_AUTH_TOKEN. ${String(error)}`,
+        { cause: error },
+      );
+    }
+    if (config.users) {
+      await users.syncFrom(config.users);
+      app.log.info(
+        { count: config.users.length },
+        "sign-in list loaded from CRAWLER_USERS",
+      );
+    }
+    const interrupted = await store.failInterrupted();
+    if (interrupted > 0) {
+      app.log.warn(
+        { count: interrupted },
+        "marked interrupted crawls as failed",
+      );
+    }
+  });
   if (config.crawler.allowPrivateNetworks) {
     app.log.warn(
       "CRAWLER_ALLOW_PRIVATE_NETWORKS is on: crawls can reach local and internal addresses. Never use this on a public server.",

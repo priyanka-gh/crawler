@@ -5,6 +5,10 @@ import {
   errorMessage,
   getCrawl,
   getResults,
+  getSharedCrawl,
+  getSharedResults,
+  shareCrawl,
+  unshareCrawl,
 } from "../services/crawlsApi";
 import type { Crawl, PageResult } from "../types";
 import { isActive } from "../utils/status";
@@ -14,12 +18,20 @@ const RETRY_MS = 3000;
 const PAGE_SIZE = 1000;
 
 /**
+ * Which crawl to load: one of the signed-in person's own, by id, or a shared
+ * one, by its share link's id (read-only, no sign-in needed).
+ */
+export type CrawlSource = { own: string } | { shared: string };
+
+/**
  * One crawl and all of its results, polled while it runs. Results are
  * append-only on the server, so each poll fetches only the new ones.
  *
- * Mount with `key={id}` so a different crawl starts from a clean state.
+ * Mount with `key` set to the id so a different crawl starts from a clean state.
  */
-export function useCrawl(id: string) {
+export function useCrawl(source: CrawlSource) {
+  const own = "own" in source ? source.own : null;
+  const shared = "shared" in source ? source.shared : null;
   const [crawl, setCrawl] = useState<Crawl | null>(null);
   const [results, setResults] = useState<PageResult[]>([]);
   const [error, setError] = useState<{
@@ -39,13 +51,16 @@ export function useCrawl(id: string) {
       try {
         // Read the crawl before its results: once it reports finished, every
         // result has been stored, so this round picks up the last of them.
-        const latest = await getCrawl(id, signal);
+        const latest =
+          own !== null
+            ? await getCrawl(own, signal)
+            : await getSharedCrawl(shared!, signal);
         for (;;) {
-          const page = await getResults(
-            id,
-            { offset: loaded, limit: PAGE_SIZE },
-            signal,
-          );
+          const paging = { offset: loaded, limit: PAGE_SIZE };
+          const page =
+            own !== null
+              ? await getResults(own, paging, signal)
+              : await getSharedResults(shared!, paging, signal);
           if (page.items.length > 0) {
             loaded += page.items.length;
             setResults((previous) => previous.concat(page.items));
@@ -69,12 +84,21 @@ export function useCrawl(id: string) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id]);
+  }, [own, shared]);
 
   /** Asks the server to stop; polling picks up the final status. */
   const stop = useCallback(async () => {
-    setCrawl(await cancelCrawl(id));
-  }, [id]);
+    if (own !== null) setCrawl(await cancelCrawl(own));
+  }, [own]);
 
-  return { crawl, results, error, checkedAt, stop };
+  /** Turns the public link on (true) or off (false). */
+  const setShared = useCallback(
+    async (on: boolean) => {
+      if (own === null) return;
+      setCrawl(await (on ? shareCrawl(own) : unshareCrawl(own)));
+    },
+    [own],
+  );
+
+  return { crawl, results, error, checkedAt, stop, setShared };
 }

@@ -11,6 +11,10 @@ declare module "fastify" {
 /** API paths anyone may call without signing in. */
 const PUBLIC_PATHS = new Set(["/api/health", "/api/guest"]);
 
+/** Shared crawls are readable by anyone with the link. */
+const isPublic = (path: string) =>
+  PUBLIC_PATHS.has(path) || path.startsWith("/api/shared/");
+
 const HOUR_MS = 60 * 60 * 1000;
 
 export interface AuthOptions {
@@ -35,8 +39,8 @@ export function registerAuth(
   // Best effort: behind a proxy the IP is only as good as TRUST_PROXY makes it.
   const guestLimiter = new RateLimiter(options.guestKeysPerIpPerHour, HOUR_MS);
 
-  const findUser = (token: string): User | undefined => {
-    const user = users.findByToken(token);
+  const findUser = async (token: string): Promise<User | undefined> => {
+    const user = await users.findByToken(token);
     if (user || !guests) return user;
     const guestId = guests.verify(token);
     return guestId ? users.ensureGuest(guestId, token) : undefined;
@@ -46,10 +50,10 @@ export function registerAuth(
 
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
-    if (!path.startsWith("/api/") || PUBLIC_PATHS.has(path)) return;
+    if (!path.startsWith("/api/") || isPublic(path)) return;
 
     const match = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "");
-    const user = match ? findUser(match[1]) : undefined;
+    const user = match ? await findUser(match[1]) : undefined;
     if (!user) {
       return reply
         .code(401)

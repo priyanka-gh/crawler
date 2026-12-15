@@ -64,7 +64,7 @@ HOST=0.0.0.0 PORT=3000 npm start
 
 - Needs Node 22.19 or newer. The server runs its TypeScript directly, so there is no server build step.
 - Put it behind a reverse proxy that terminates HTTPS, and set `TRUST_PROXY=true` so logs show real client IPs. Tokens travel in a header, so plain HTTP would expose them.
-- Keep `data/` (the SQLite database) on persistent storage and back it up.
+- Keep `data/` (the SQLite database) on persistent storage and back it up, or set `DATABASE_URL` to a hosted libSQL database such as Turso.
 - Or set `CRAWLER_USERS` (see below) to manage who can sign in through a setting; it replaces the database's users on every start.
 - Leave `CRAWLER_ALLOW_PRIVATE_NETWORKS` unset. Then crawls can't reach loopback, private networks or cloud metadata addresses. The check runs after DNS lookup and on every redirect, so a public name that points inside your network is refused too.
 - Every response carries a strict Content-Security-Policy and other security headers.
@@ -77,12 +77,17 @@ People with a token can still sign in from the "Sign in with a token" link.
 
 ### On Render's free plan
 
-`render.yaml` sets this up as a free Render web service with guest access on. The free plan has no disk that survives a restart, and it sleeps after 15 minutes without visitors (the next visit waits about a minute). So:
+`render.yaml` sets this up as a free Render web service with guest access on. The free plan has no disk that survives a restart, so keep the data in a hosted database: create a free [Turso](https://turso.tech) database and set `DATABASE_URL` (its `libsql://` address) and `DATABASE_AUTH_TOKEN` in Render. Tables are created on the first start.
 
-- Crawls and their results are wiped whenever it sleeps or restarts. Export a CSV when a crawl finishes. Guest keys keep working.
-- Tokens you hand out live in the `CRAWLER_USERS` setting instead of the database. Make an entry with `npm run users -- key <name>`: it prints the token to hand over and a `name:hash` line for the setting. Separate people with commas. Remove someone's entry to sign them out.
+Without a hosted database it still runs, but crawls are wiped whenever it restarts or sleeps (after 15 minutes without visitors). A crawl running when it sleeps or restarts is marked failed.
+
+Tokens you hand out can live in the `CRAWLER_USERS` setting: make an entry with `npm run users -- key <name>`, which prints the token to hand over and a `name:hash` line for the setting. Separate people with commas. Remove someone's entry to sign them out.
 
 To deploy: push the repo to GitHub, then in Render choose New → Blueprint and pick the repo.
+
+### Share links
+
+On a crawl's page, Share makes a read-only link (`/s/<id>`) that anyone can open without signing in. They see the crawl, its results, search and export, but can't stop or change it. Stop sharing turns the link off; sharing again makes a new link.
 
 ### Limits
 
@@ -98,18 +103,22 @@ Hitting a per-person limit answers 429; the server-wide limit answers 503. Both 
 
 ## API
 
-Every endpoint except `/api/health` and `/api/guest` needs `Authorization: Bearer <token>` (a token or a guest key).
+Every endpoint except `/api/health`, `/api/guest` and `/api/shared/…` needs `Authorization: Bearer <token>` (a token or a guest key).
 
-| Method | Path                      | Purpose                                        |
-| ------ | ------------------------- | ---------------------------------------------- |
-| GET    | `/api/health`             | Liveness check                                 |
-| GET    | `/api/me`                 | Who the token belongs to                       |
-| POST   | `/api/guest`              | A new guest key, when guest access is on       |
-| POST   | `/api/crawls`             | Start a crawl (body below); it runs at once    |
-| GET    | `/api/crawls`             | List your crawls, newest first                 |
-| GET    | `/api/crawls/:id`         | One crawl's status and page count              |
-| POST   | `/api/crawls/:id/cancel`  | Stop a running crawl                           |
-| GET    | `/api/crawls/:id/results` | Page results, paged with `?offset=0&limit=100` |
+| Method | Path                           | Purpose                                        |
+| ------ | ------------------------------ | ---------------------------------------------- |
+| GET    | `/api/health`                  | Liveness check                                 |
+| GET    | `/api/me`                      | Who the token belongs to                       |
+| POST   | `/api/guest`                   | A new guest key, when guest access is on       |
+| POST   | `/api/crawls/:id/share`        | Turn on a crawl's read-only link               |
+| DELETE | `/api/crawls/:id/share`        | Turn the link off                              |
+| GET    | `/api/shared/:shareId`         | A shared crawl (no sign-in)                    |
+| GET    | `/api/shared/:shareId/results` | A shared crawl's results (no sign-in)          |
+| POST   | `/api/crawls`                  | Start a crawl (body below); it runs at once    |
+| GET    | `/api/crawls`                  | List your crawls, newest first                 |
+| GET    | `/api/crawls/:id`              | One crawl's status and page count              |
+| POST   | `/api/crawls/:id/cancel`       | Stop a running crawl                           |
+| GET    | `/api/crawls/:id/results`      | Page results, paged with `?offset=0&limit=100` |
 
 Start a crawl with:
 
@@ -145,4 +154,4 @@ Only `startUrls` is required; the other values shown are the defaults, except `f
 - Requests to one host start at least `delayMs` apart; at most `concurrency` run at once.
 - Each request times out after 15 seconds and is retried twice, with backoff, on timeouts, network errors, 408, 429 and 5xx. `Retry-After` is honoured up to 30 seconds.
 - Only HTML is parsed; other content types are recorded without fields. Bodies over 5 MB are cut off.
-- Crawls and results are stored in SQLite at `data/crawler.db` (Node's built-in `node:sqlite`). A crawl that was running when the server stopped is marked `failed`, because crawls don't resume.
+- Crawls and results are stored in SQLite at `data/crawler.db`, or in the hosted libSQL database at `DATABASE_URL` (both through `@libsql/client`). A crawl that was running when the server stopped is marked `failed`, because crawls don't resume.

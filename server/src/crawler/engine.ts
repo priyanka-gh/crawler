@@ -15,7 +15,8 @@ interface QueueItem {
 export interface EngineContext {
   config: CrawlerConfig;
   /** Called once per page, in completion order. */
-  onResult: (result: PageResult) => void;
+  /** Called once per page; awaited, and a failure stops the crawl. */
+  onResult: (result: PageResult) => void | Promise<void>;
 }
 
 /**
@@ -116,7 +117,7 @@ export async function runCrawl(
       if (signal.aborted) return; // cancelled mid-page: record nothing
       result.error = describeError(error);
     }
-    onResult(result);
+    await onResult(result);
   };
 
   for (const url of settings.startUrls) enqueue(url, 0);

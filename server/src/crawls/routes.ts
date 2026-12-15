@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { randomBytes } from "node:crypto";
 import type { CrawlerConfig, Limits } from "../config.ts";
 import { checkSelector } from "../crawler/extract.ts";
 import { assertPublicHost } from "../crawler/network.ts";
@@ -62,16 +63,31 @@ const idParamsSchema = {
   },
 } as const;
 
+const shareParamsSchema = {
+  params: {
+    type: "object",
+    required: ["shareId"],
+    properties: { shareId: { type: "string", maxLength: 64 } },
+  },
+} as const;
+
+const pagingQuerystring = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    offset: { type: "integer", minimum: 0, default: 0 },
+    limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 },
+  },
+} as const;
+
+const sharedResultsSchema = {
+  ...shareParamsSchema,
+  querystring: pagingQuerystring,
+} as const;
+
 const resultsSchema = {
   ...idParamsSchema,
-  querystring: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      offset: { type: "integer", minimum: 0, default: 0 },
-      limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 },
-    },
-  },
+  querystring: pagingQuerystring,
 } as const;
 
 /** Turns a request body into settings, or returns the problems with it. */
@@ -140,26 +156,26 @@ function toSettings(
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Why a user can't start another crawl right now, or null if they can. */
-function limitProblem(
+async function limitProblem(
   store: CrawlStore,
   limits: Limits,
   userId: string,
-): { code: number; message: string } | null {
-  const active = store.countActive(userId);
+): Promise<{ code: number; message: string } | null> {
+  const since = new Date(Date.now() - DAY_MS).toISOString();
+  const { active, recent, activeTotal } = await store.usage(userId, since);
   if (active >= limits.activeCrawlsPerUser) {
     return {
       code: 429,
       message: `You already have ${active} crawls running, the most allowed at once. Stop one or wait for it to finish.`,
     };
   }
-  const since = new Date(Date.now() - DAY_MS).toISOString();
-  if (store.countCreatedSince(userId, since) >= limits.crawlsPerUserPerDay) {
+  if (recent >= limits.crawlsPerUserPerDay) {
     return {
       code: 429,
       message: `You've started ${limits.crawlsPerUserPerDay} crawls in the last 24 hours, the most allowed. Try again later.`,
     };
   }
-  if (store.countActive() >= limits.activeCrawlsTotal) {
+  if (activeTotal >= limits.activeCrawlsTotal) {
     return {
       code: 503,
       message:
@@ -183,6 +199,15 @@ export function registerCrawlRoutes(
     crawler: CrawlerConfig;
   },
 ) {
+  // Starting a crawl checks the limits, then creates it. Running those one
+  // request at a time stops two requests from both slipping under a limit.
+  let starting: Promise<unknown> = Promise.resolve();
+  const oneAtATime = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = starting.then(task);
+    starting = result.catch(() => undefined);
+    return result;
+  };
+
   const policy: Policy = {
     maxPagesPerCrawl: limits.maxPagesPerCrawl,
     allowPrivateNetworks: crawler.allowPrivateNetworks,
@@ -200,31 +225,34 @@ export function registerCrawlRoutes(
           message: parsed.problems.join("; "),
         });
       }
-      // Checking and creating happen in one synchronous step, so two requests
-      // can't both slip under a limit.
-      const limit = limitProblem(store, limits, user.id);
-      if (limit) {
+      const outcome = await oneAtATime(async () => {
+        const limit = await limitProblem(store, limits, user.id);
+        if (limit) return { started: false as const, limit };
+        const crawl = await store.create(parsed.settings, user.id);
+        await runner.start(crawl);
+        return { started: true as const, crawl };
+      });
+      if (!outcome.started) {
+        const { limit } = outcome;
         return reply.code(limit.code).send({
           error:
             limit.code === 429 ? "Too Many Requests" : "Service Unavailable",
           message: limit.message,
         });
       }
-      const crawl = store.create(parsed.settings, user.id);
-      runner.start(crawl);
-      return reply.code(201).send(store.get(crawl.id));
+      return reply.code(201).send(await store.get(outcome.crawl.id));
     },
   );
 
   app.get("/api/crawls", async (request) => ({
-    items: store.list(currentUser(request).id),
+    items: await store.list(currentUser(request).id),
   }));
 
   app.get<{ Params: { id: string } }>(
     "/api/crawls/:id",
     { schema: idParamsSchema },
     async (request, reply) => {
-      const crawl = store.get(request.params.id, currentUser(request).id);
+      const crawl = await store.get(request.params.id, currentUser(request).id);
       if (!crawl) return reply.code(404).send(notFound(request.params.id));
       return crawl;
     },
@@ -234,7 +262,7 @@ export function registerCrawlRoutes(
     "/api/crawls/:id/cancel",
     { schema: idParamsSchema },
     async (request, reply) => {
-      const crawl = store.get(request.params.id, currentUser(request).id);
+      const crawl = await store.get(request.params.id, currentUser(request).id);
       if (!crawl) return reply.code(404).send(notFound(request.params.id));
       if (!runner.cancel(crawl.id)) {
         return reply.code(409).send({
@@ -243,7 +271,7 @@ export function registerCrawlRoutes(
         });
       }
       // The status changes to "cancelled" once in-flight requests stop.
-      return reply.code(202).send(store.get(crawl.id));
+      return reply.code(202).send(await store.get(crawl.id));
     },
   );
 
@@ -255,13 +283,83 @@ export function registerCrawlRoutes(
     { schema: resultsSchema },
     async (request, reply) => {
       const { id } = request.params;
-      if (!store.get(id, currentUser(request).id)) {
+      if (!(await store.get(id, currentUser(request).id))) {
         return reply.code(404).send(notFound(id));
       }
       const { offset, limit } = request.query;
-      return { ...store.getResults(id, { offset, limit }), offset, limit };
+      return {
+        ...(await store.getResults(id, { offset, limit })),
+        offset,
+        limit,
+      };
     },
   );
+
+  // Share links: the owner turns a read-only public link on or off.
+  app.post<{ Params: { id: string } }>(
+    "/api/crawls/:id/share",
+    { schema: idParamsSchema },
+    async (request, reply) => {
+      const owner = currentUser(request).id;
+      const crawl = await store.get(request.params.id, owner);
+      if (!crawl) return reply.code(404).send(notFound(request.params.id));
+      if (crawl.shareId) return crawl; // already shared: keep the same link
+      // 128 random bits: share links can't be guessed.
+      const shareId = randomBytes(16).toString("base64url");
+      return store.setShareId(crawl.id, owner, shareId);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/crawls/:id/share",
+    { schema: idParamsSchema },
+    async (request, reply) => {
+      const crawl = await store.setShareId(
+        request.params.id,
+        currentUser(request).id,
+        null,
+      );
+      if (!crawl) return reply.code(404).send(notFound(request.params.id));
+      return crawl;
+    },
+  );
+
+  // The public, read-only view of a shared crawl. No sign-in needed.
+  app.get<{ Params: { shareId: string } }>(
+    "/api/shared/:shareId",
+    { schema: shareParamsSchema },
+    async (request, reply) => {
+      const crawl = await store.getShared(request.params.shareId);
+      if (!crawl) return reply.code(404).send(shareNotFound());
+      return crawl;
+    },
+  );
+
+  app.get<{
+    Params: { shareId: string };
+    Querystring: { offset: number; limit: number };
+  }>(
+    "/api/shared/:shareId/results",
+    { schema: sharedResultsSchema },
+    async (request, reply) => {
+      const crawl = await store.getShared(request.params.shareId);
+      if (!crawl) return reply.code(404).send(shareNotFound());
+      const { offset, limit } = request.query;
+      return {
+        ...(await store.getResults(crawl.id, { offset, limit })),
+        offset,
+        limit,
+      };
+    },
+  );
+}
+
+function shareNotFound() {
+  return {
+    error: "Not Found",
+    message:
+      "This link doesn't lead to a shared crawl. It may have been turned off.",
+  };
 }
 
 function notFound(id: string) {

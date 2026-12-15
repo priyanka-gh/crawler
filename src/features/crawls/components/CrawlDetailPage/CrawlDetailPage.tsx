@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/Button/Button";
-import { useCrawl } from "../../hooks/useCrawl";
+import { useCrawl, type CrawlSource } from "../../hooks/useCrawl";
 import { useResultsView } from "../../hooks/useResultsView";
 import { errorMessage } from "../../services/crawlsApi";
 import type { Crawl } from "../../types";
@@ -11,15 +11,25 @@ import { isFiltered, viewResults } from "../../utils/resultsView";
 import { isActive } from "../../utils/status";
 import { DepthStrata } from "../DepthStrata/DepthStrata";
 import { ResultsTable } from "../ResultsTable/ResultsTable";
+import { SharePanel } from "../SharePanel/SharePanel";
 import { StatusBadge } from "../StatusBadge/StatusBadge";
 
+/** One of the signed-in person's crawls, with Stop and Share. */
 export function CrawlDetailPage() {
   const { id = "" } = useParams();
-  return <CrawlDetail key={id} id={id} />;
+  return <CrawlDetail key={id} source={{ own: id }} />;
 }
 
-function CrawlDetail({ id }: { id: string }) {
-  const { crawl, results, error, checkedAt, stop } = useCrawl(id);
+/** A crawl someone shared: read-only, no sign-in needed. */
+export function SharedCrawlPage() {
+  const { shareId = "" } = useParams();
+  return <CrawlDetail key={shareId} source={{ shared: shareId }} />;
+}
+
+function CrawlDetail({ source }: { source: CrawlSource }) {
+  const { crawl, results, error, checkedAt, stop, setShared } =
+    useCrawl(source);
+  const readOnly = "shared" in source;
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
 
@@ -39,13 +49,14 @@ function CrawlDetail({ id }: { id: string }) {
   if (error?.notFound) {
     return (
       <div className="max-w-xl">
-        <BackLink />
+        <BackLink readOnly={readOnly} />
         <h1 className="mt-4 text-[1.75rem] font-bold tracking-tight">
-          Crawl not found
+          {readOnly ? "This link isn't shared" : "Crawl not found"}
         </h1>
         <p className="mt-2 text-muted">
-          There's no crawl with this ID. Check the link, or pick one from the
-          list of recent crawls.
+          {readOnly
+            ? "The person who shared this crawl may have stopped sharing it, or the link is incomplete. Ask them for a new link."
+            : "You can only open crawls started in this browser. To show a crawl to someone else, open it here and use Share."}
         </p>
       </div>
     );
@@ -54,7 +65,7 @@ function CrawlDetail({ id }: { id: string }) {
   if (!crawl) {
     return (
       <div>
-        <BackLink />
+        <BackLink readOnly={readOnly} />
         <p
           role={error ? "alert" : undefined}
           className={`mt-6 ${error ? "text-fail" : "text-muted"}`}
@@ -95,7 +106,7 @@ function CrawlDetail({ id }: { id: string }) {
 
   return (
     <div>
-      <BackLink />
+      <BackLink readOnly={readOnly} />
 
       <header className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
@@ -110,7 +121,7 @@ function CrawlDetail({ id }: { id: string }) {
             ))}
           </ul>
         </div>
-        {active && (
+        {active && !readOnly && (
           <Button
             variant="danger"
             onClick={onStop}
@@ -147,6 +158,12 @@ function CrawlDetail({ id }: { id: string }) {
         </p>
       )}
       {error && <p className="mt-3 text-sm text-fail">{error.message}</p>}
+
+      {!readOnly && (
+        <div className="mt-6">
+          <SharePanel shareId={crawl.shareId} onChange={setShared} />
+        </div>
+      )}
 
       <section aria-labelledby="by-depth" className="mt-10">
         <h2 id="by-depth" className="text-xl font-bold tracking-tight">
@@ -223,7 +240,20 @@ function TimeSpent({ crawl, now }: { crawl: Crawl; now: number }) {
   );
 }
 
-function BackLink() {
+function BackLink({ readOnly }: { readOnly: boolean }) {
+  if (readOnly) {
+    return (
+      <p className="text-sm text-muted">
+        A shared crawl, read-only.{" "}
+        <Link
+          to="/"
+          className="rounded-sm font-semibold text-signal hover:underline"
+        >
+          Start your own crawl
+        </Link>
+      </p>
+    );
+  }
   return (
     <Link
       to="/"

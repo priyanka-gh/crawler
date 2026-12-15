@@ -19,6 +19,79 @@ afterEach(async () => {
   open = [];
 });
 
+describe("share links", () => {
+  it("lets the owner share a crawl read-only with anyone, and turn it off", async () => {
+    const { call, waitForEnd } = await newApp();
+    const created = await call("POST", "/api/crawls", {
+      body: { startUrls: [`${site.base}/b`], maxDepth: 0, delayMs: 0 },
+    });
+    expect(created.body.shareId).toBeNull();
+    await waitForEnd(created.body.id);
+    const id = created.body.id as string;
+
+    // Only the owner can share it.
+    expect(
+      (await call("POST", `/api/crawls/${id}/share`, { as: "bob" })).status,
+    ).toBe(404);
+    const shared = await call("POST", `/api/crawls/${id}/share`);
+    expect(shared.status).toBe(200);
+    const shareId = shared.body.shareId as string;
+    expect(shareId).toMatch(/^[\w-]{22}$/);
+    // Sharing again keeps the same link.
+    expect((await call("POST", `/api/crawls/${id}/share`)).body.shareId).toBe(
+      shareId,
+    );
+
+    // Anyone can read it without signing in.
+    const view = await call("GET", `/api/shared/${shareId}`, { as: null });
+    expect(view.status).toBe(200);
+    expect(view.body).toMatchObject({
+      id,
+      status: "completed",
+      pagesCrawled: 1,
+    });
+    const results = await call("GET", `/api/shared/${shareId}/results`, {
+      as: null,
+    });
+    expect(results.body.items[0].fields.title).toBe("Page B");
+    // ...but can't change it.
+    expect(
+      (await call("POST", `/api/crawls/${id}/cancel`, { as: null })).status,
+    ).toBe(401);
+
+    // Turning sharing off breaks the link.
+    expect(
+      (await call("DELETE", `/api/crawls/${id}/share`, { as: "bob" })).status,
+    ).toBe(404);
+    const off = await call("DELETE", `/api/crawls/${id}/share`);
+    expect(off.body.shareId).toBeNull();
+    const gone = await call("GET", `/api/shared/${shareId}`, { as: null });
+    expect(gone.status).toBe(404);
+    expect(gone.body.message).toMatch(/turned off/);
+    expect(
+      (await call("GET", `/api/shared/${shareId}/results`, { as: null }))
+        .status,
+    ).toBe(404);
+
+    // Sharing again makes a new link; the old one stays dead.
+    const again = (await call("POST", `/api/crawls/${id}/share`)).body.shareId;
+    expect(again).not.toBe(shareId);
+    expect(
+      (await call("GET", `/api/shared/${again}`, { as: null })).status,
+    ).toBe(200);
+  });
+
+  it("doesn't find crawls by made-up links", async () => {
+    const { call } = await newApp();
+    expect((await call("GET", "/api/shared/nope", { as: null })).status).toBe(
+      404,
+    );
+    expect(
+      (await call("GET", `/api/shared/${"x".repeat(65)}`, { as: null })).status,
+    ).toBe(400);
+  });
+});
+
 describe("guest access", () => {
   it("is off unless turned on", async () => {
     const { call } = await newApp();

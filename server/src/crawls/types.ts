@@ -43,6 +43,8 @@ export interface Crawl {
   finishedAt: string | null;
   pagesCrawled: number;
   error: string | null;
+  /** Set while the crawl has a public read-only link: /s/<shareId>. */
+  shareId: string | null;
 }
 
 export type FieldValue = string | string[] | null;

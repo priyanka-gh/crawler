@@ -37,3 +37,36 @@ export function createCrawl(body: CrawlRequest): Promise<Crawl> {
 export function cancelCrawl(id: string): Promise<Crawl> {
   return apiRequest<Crawl>(`${crawlPath(id)}/cancel`, { method: "POST" });
 }
+
+/** Turns on a crawl's read-only public link (or returns the existing one). */
+export function shareCrawl(id: string): Promise<Crawl> {
+  return apiRequest<Crawl>(`${crawlPath(id)}/share`, { method: "POST" });
+}
+
+/** Turns the public link off; the old link stops working. */
+export function unshareCrawl(id: string): Promise<Crawl> {
+  return apiRequest<Crawl>(`${crawlPath(id)}/share`, { method: "DELETE" });
+}
+
+const sharedPath = (shareId: string) =>
+  `/api/shared/${encodeURIComponent(shareId)}`;
+
+// Shared crawls are public: no token is sent, so a stale one can't sign anyone out.
+
+export function getSharedCrawl(
+  shareId: string,
+  signal?: AbortSignal,
+): Promise<Crawl> {
+  return apiRequest<Crawl>(sharedPath(shareId), { signal, token: "" });
+}
+
+export function getSharedResults(
+  shareId: string,
+  { offset, limit }: { offset: number; limit: number },
+  signal?: AbortSignal,
+): Promise<ResultsPage> {
+  return apiRequest<ResultsPage>(
+    `${sharedPath(shareId)}/results?offset=${offset}&limit=${limit}`,
+    { signal, token: "" },
+  );
+}

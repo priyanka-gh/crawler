@@ -30,9 +30,10 @@ export class CrawlRunner {
     this.log = log;
   }
 
-  start(crawl: Crawl): void {
+  /** Marks the crawl running, then runs it in the background. */
+  async start(crawl: Crawl): Promise<void> {
     const controller = new AbortController();
-    this.store.update(crawl.id, {
+    await this.store.update(crawl.id, {
       status: "running",
       startedAt: new Date().toISOString(),
     });
@@ -61,15 +62,20 @@ export class CrawlRunner {
     const log = this.log.child({ crawlId: crawl.id });
     log.info({ settings: crawl.settings }, "crawl started");
 
-    const finish = (
+    const finish = async (
       status: "completed" | "cancelled" | "failed",
       error: string | null = null,
     ) => {
-      this.store.update(crawl.id, {
-        status,
-        error,
-        finishedAt: new Date().toISOString(),
-      });
+      try {
+        await this.store.update(crawl.id, {
+          status,
+          error,
+          finishedAt: new Date().toISOString(),
+        });
+      } catch (storeError) {
+        // Nothing more to do; it'll show as interrupted after a restart.
+        log.error({ err: storeError }, "couldn't record the crawl's end");
+      }
       log.info({ status, error }, "crawl finished");
     };
 
@@ -78,19 +84,20 @@ export class CrawlRunner {
         crawl.settings,
         {
           config: this.config,
-          onResult: (result) => {
-            this.store.addResult(crawl.id, result);
+          onResult: async (result) => {
+            await this.store.addResult(crawl.id, result);
             log.debug({ url: result.url, status: result.statusCode }, "page");
           },
         },
         signal,
       );
-      if (signal.reason === CANCELLED) finish("cancelled");
-      else if (signal.reason === SHUTDOWN) finish("failed", "Server shut down");
-      else finish("completed");
+      if (signal.reason === CANCELLED) await finish("cancelled");
+      else if (signal.reason === SHUTDOWN) {
+        await finish("failed", "Server shut down");
+      } else await finish("completed");
     } catch (error) {
       log.error({ err: error }, "crawl crashed");
-      finish("failed", describeError(error));
+      await finish("failed", describeError(error));
     }
   }
 }

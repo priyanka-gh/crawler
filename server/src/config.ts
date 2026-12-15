@@ -8,8 +8,13 @@ export interface ServerConfig {
   host: string;
   /** Set when running behind a reverse proxy, so client IPs in logs are real. */
   trustProxy: boolean;
-  /** SQLite file, or ":memory:" for a throwaway database. */
+  /**
+   * SQLite file, ":memory:" for a throwaway database, or a hosted libSQL
+   * database's URL (libsql://…), from DATABASE_URL.
+   */
   databasePath: string;
+  /** Auth token for a hosted database. */
+  databaseAuthToken: string | undefined;
   /** The built frontend to serve, or null to serve only the API. */
   staticDir: string | null;
   crawler: CrawlerConfig;
@@ -117,7 +122,9 @@ export function loadConfig(env = process.env): ServerConfig {
     port: positiveInt(env.PORT, 3000),
     host: env.HOST ?? "127.0.0.1",
     trustProxy: env.TRUST_PROXY === "true",
-    databasePath: env.DATABASE_PATH ?? join("data", "crawler.db"),
+    databasePath:
+      env.DATABASE_URL || env.DATABASE_PATH || join("data", "crawler.db"),
+    databaseAuthToken: env.DATABASE_AUTH_TOKEN || undefined,
     staticDir: existsSync(join(staticDir, "index.html")) ? staticDir : null,
     crawler: {
       ...DEFAULT_CRAWLER_CONFIG,

@@ -1,7 +1,8 @@
 # Render Blueprint: free web service that builds the app and runs the server.
-# The free plan has no persistent disk, so the database starts empty after every
-# restart or sleep: crawls are wiped, but guest keys keep working (they're
-# signed with SECRET, not stored).
+# The free plan has no persistent disk, so crawls are kept in a hosted libSQL
+# database (Turso's free plan) set by DATABASE_URL and DATABASE_AUTH_TOKEN.
+# Without them the app falls back to a local file, which is wiped on every
+# restart or sleep.
 services:
   - type: web
     name: crawler
@@ -22,5 +23,11 @@ services:
       # Signs guest keys; Render makes a random one once and keeps it.
       - key: SECRET
         generateValue: true
+      # The hosted database: its libsql:// URL and a token for it. Secret, so
+      # set them in the Render dashboard.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_AUTH_TOKEN
+        sync: false
       # Optional: people with their own token (name:hash pairs from
       # `npm run users -- key <name>`). Add it in the Render dashboard if wanted.

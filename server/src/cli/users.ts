@@ -40,7 +40,8 @@ if (command === "key") {
   process.exit(0);
 }
 
-const db = openDatabase(loadConfig().databasePath);
+const config = loadConfig();
+const db = await openDatabase(config.databasePath, config.databaseAuthToken);
 const users = new UserStore(db);
 
 function printToken(who: string, token: string) {
@@ -55,7 +56,7 @@ try {
     case "add": {
       const who = requireName();
       try {
-        printToken(who, users.add(who).token);
+        printToken(who, (await users.add(who)).token);
       } catch (error) {
         if (String(error).includes("UNIQUE")) {
           console.error(
@@ -68,7 +69,7 @@ try {
     }
     case "rotate": {
       const who = requireName();
-      const token = users.rotate(who);
+      const token = await users.rotate(who);
       if (token) printToken(who, token);
       else {
         console.error(`No user called ${who}.`);
@@ -78,7 +79,7 @@ try {
     }
     case "revoke": {
       const who = requireName();
-      if (users.revoke(who)) console.log(`Revoked ${who}'s token.`);
+      if (await users.revoke(who)) console.log(`Revoked ${who}'s token.`);
       else {
         console.error(`No active user called ${who}.`);
         process.exitCode = 1;
@@ -86,7 +87,7 @@ try {
       break;
     }
     case "list": {
-      const all = users.list();
+      const all = await users.list();
       if (all.length === 0)
         console.log("No users yet. Add one with: npm run users -- add <name>");
       for (const user of all) {
