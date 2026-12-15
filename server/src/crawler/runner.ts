@@ -85,7 +85,13 @@ export class CrawlRunner {
         {
           config: this.config,
           onResult: async (result) => {
-            await this.store.addResult(crawl.id, result);
+            try {
+              await this.store.addResult(crawl.id, result);
+            } catch (error) {
+              throw new Error("Couldn't save results to the database", {
+                cause: error,
+              });
+            }
             log.debug({ url: result.url, status: result.statusCode }, "page");
           },
         },

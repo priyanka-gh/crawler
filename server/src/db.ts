@@ -1,6 +1,7 @@
 import { createClient, type Client, type InArgs } from "@libsql/client";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /**
  * The database: a local SQLite file, ":memory:", or a hosted libSQL database
@@ -53,6 +54,8 @@ const ADDED_CRAWL_COLUMNS: Record<string, string> = {
 const INDEXES = [
   `CREATE INDEX IF NOT EXISTS crawls_owner ON crawls (owner_id, created_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS crawls_share ON crawls (share_id)`,
+  // Lets saving a page check cheaply whether it's already saved.
+  `CREATE INDEX IF NOT EXISTS page_results_url ON page_results (crawl_id, url)`,
 ];
 
 function isRemote(location: string): boolean {
@@ -77,7 +80,73 @@ export function connectDatabase(
     mkdirSync(dirname(location), { recursive: true });
     url = `file:${location}`;
   }
-  return createClient({ url, authToken });
+  return withRetries(createClient({ url, authToken }));
+}
+
+/** Network codes that mean "the connection dropped; trying again may work". */
+const TRANSIENT_CODES = new Set([
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CLOSED",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+]);
+
+/** Whether an error, or anything in its cause chain, is a dropped connection. */
+export function isTransient(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 6; depth++) {
+    const { code, message, cause } = current as {
+      code?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    if (typeof code === "string" && TRANSIENT_CODES.has(code)) return true;
+    if (message === "fetch failed") return true;
+    current = cause;
+  }
+  return false;
+}
+
+/** Waits before each retry; the last attempt's failure is thrown. */
+export const RETRY_DELAYS_MS = [250, 1000, 3000];
+
+/**
+ * Retries queries when the connection to a hosted database drops. Every
+ * write the app makes is safe to repeat, so a write that did go through
+ * before the reply was lost does no harm when retried.
+ */
+export function withRetries(
+  db: Client,
+  delays: readonly number[] = RETRY_DELAYS_MS,
+): Client {
+  const retrying =
+    <A extends unknown[], R>(call: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await call(...args);
+        } catch (error) {
+          if (attempt >= delays.length || !isTransient(error)) throw error;
+          await sleep(delays[attempt]);
+        }
+      }
+    };
+  const execute = retrying(db.execute.bind(db) as Client["execute"]);
+  const batch = retrying(db.batch.bind(db) as Client["batch"]);
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === "execute") return execute;
+      if (property === "batch") return batch;
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /** Creates the tables (or adds what's missing) and sets local-file options. */

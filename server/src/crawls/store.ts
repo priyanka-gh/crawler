@@ -78,7 +78,8 @@ export class CrawlStore {
     await run(
       this.db,
       `INSERT INTO crawls (id, status, settings, created_at, owner_id)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
       [
         crawl.id,
         crawl.status,
@@ -179,14 +180,21 @@ export class CrawlStore {
     ]);
   }
 
-  /** Stores one page's result and bumps the crawl's page count, together. */
+  /**
+   * Stores one page's result and updates the crawl's page count, together.
+   * Safe to repeat: a page already saved isn't saved again, and the count is
+   * recounted rather than bumped (a crawl visits each URL once).
+   */
   async addResult(crawlId: string, result: PageResult): Promise<void> {
     await this.db.batch(
       [
         {
           sql: `INSERT INTO page_results
                   (crawl_id, url, final_url, depth, status_code, content_type, fetched_at, fields, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM page_results WHERE crawl_id = ? AND url = ?
+                )`,
           args: [
             crawlId,
             result.url,
@@ -197,11 +205,15 @@ export class CrawlStore {
             result.fetchedAt,
             JSON.stringify(result.fields),
             result.error,
+            crawlId,
+            result.url,
           ],
         },
         {
-          sql: `UPDATE crawls SET pages_crawled = pages_crawled + 1 WHERE id = ?`,
-          args: [crawlId],
+          sql: `UPDATE crawls SET pages_crawled =
+                  (SELECT COUNT(*) FROM page_results WHERE crawl_id = ?)
+                WHERE id = ?`,
+          args: [crawlId, crawlId],
         },
       ],
       "write",
