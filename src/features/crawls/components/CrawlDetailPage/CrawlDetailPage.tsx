@@ -11,6 +11,7 @@ import { isFiltered, viewResults } from "../../utils/resultsView";
 import { isActive } from "../../utils/status";
 import { DepthStrata } from "../DepthStrata/DepthStrata";
 import { ResultsTable } from "../ResultsTable/ResultsTable";
+import { RerunActions } from "../RerunActions/RerunActions";
 import { SharePanel } from "../SharePanel/SharePanel";
 import { StatusBadge } from "../StatusBadge/StatusBadge";
 
@@ -130,6 +131,9 @@ function CrawlDetail({ source }: { source: CrawlSource }) {
           >
             {stopping ? "Stopping…" : "Stop crawl"}
           </Button>
+        )}
+        {(!active || readOnly) && (
+          <RerunActions settings={crawl.settings} readOnly={readOnly} />
         )}
       </header>
 

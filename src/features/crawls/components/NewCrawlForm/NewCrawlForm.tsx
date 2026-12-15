@@ -3,7 +3,8 @@ import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/Button/Button";
 import { inputClass } from "@/components/ui/inputClass";
 import { createCrawl, errorMessage } from "../../services/crawlsApi";
-import type { CrawlRequest } from "../../types";
+import type { CrawlRequest, CrawlSettings } from "../../types";
+import type { CopiedSettings } from "../../utils/rerun";
 
 interface FieldRow {
   key: number;
@@ -22,6 +23,16 @@ const newRow = (name = "", selector = ""): FieldRow => ({
   multiple: false,
 });
 
+function rowsFrom(fields: CrawlSettings["fields"]): FieldRow[] {
+  return fields.map((field) => ({
+    key: nextKey++,
+    name: field.name,
+    selector: field.selector,
+    attribute: field.attribute ?? "",
+    multiple: field.multiple ?? false,
+  }));
+}
+
 /** "example.com/shop" → "https://example.com/shop"; blank lines dropped. */
 function parseStartUrls(text: string): string[] {
   return text
@@ -33,17 +44,29 @@ function parseStartUrls(text: string): string[] {
     );
 }
 
-export function NewCrawlForm() {
+export interface NewCrawlFormProps {
+  /** Start from another crawl's settings instead of the defaults. */
+  copied?: CopiedSettings | null;
+  /** Goes back to a blank form. */
+  onClearCopy?: () => void;
+}
+
+export function NewCrawlForm({ copied, onClearCopy }: NewCrawlFormProps) {
   const navigate = useNavigate();
-  const [urls, setUrls] = useState("");
-  const [maxDepth, setMaxDepth] = useState("2");
-  const [maxPages, setMaxPages] = useState("100");
-  const [sameDomain, setSameDomain] = useState(true);
-  const [delayMs, setDelayMs] = useState("1000");
-  const [concurrency, setConcurrency] = useState("4");
-  const [fields, setFields] = useState<FieldRow[]>(() => [
-    newRow("title", "title"),
-  ]);
+  const initial = copied?.settings;
+  const [urls, setUrls] = useState(initial?.startUrls.join("\n") ?? "");
+  const [maxDepth, setMaxDepth] = useState(String(initial?.maxDepth ?? 2));
+  const [maxPages, setMaxPages] = useState(String(initial?.maxPages ?? 100));
+  const [sameDomain, setSameDomain] = useState(initial?.sameDomain ?? true);
+  const [delayMs, setDelayMs] = useState(String(initial?.delayMs ?? 1000));
+  const [concurrency, setConcurrency] = useState(
+    String(initial?.concurrency ?? 4),
+  );
+  const [fields, setFields] = useState<FieldRow[]>(() =>
+    initial?.fields.length
+      ? rowsFrom(initial.fields)
+      : [newRow("title", "title")],
+  );
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -96,6 +119,24 @@ export function NewCrawlForm() {
       <h1 className="text-[1.75rem] leading-tight font-bold tracking-tight">
         Start a crawl
       </h1>
+      {copied && (
+        <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-signal/30 bg-signal/5 px-4 py-2.5 text-sm">
+          <span>
+            Filled in from the crawl of{" "}
+            <strong className="font-semibold">{copied.from}</strong>. Change
+            anything, then start it.
+          </span>
+          {onClearCopy && (
+            <button
+              type="button"
+              onClick={onClearCopy}
+              className="font-semibold text-signal hover:underline"
+            >
+              Start from a blank form
+            </button>
+          )}
+        </p>
+      )}
 
       <div className="mt-6 space-y-6">
         <Labelled
