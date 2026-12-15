@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Button } from "@/components/ui/Button/Button";
 import { useCrawl } from "../../hooks/useCrawl";
+import { useResultsView } from "../../hooks/useResultsView";
 import { errorMessage } from "../../services/crawlsApi";
 import type { Crawl } from "../../types";
 import { downloadFile, toCsv, toJson } from "../../utils/exportResults";
 import { crawlTitle, duration, hostOf } from "../../utils/format";
+import { isFiltered, viewResults } from "../../utils/resultsView";
 import { isActive } from "../../utils/status";
 import { DepthStrata } from "../DepthStrata/DepthStrata";
 import { ResultsTable } from "../ResultsTable/ResultsTable";
@@ -20,6 +22,19 @@ function CrawlDetail({ id }: { id: string }) {
   const { crawl, results, error, checkedAt, stop } = useCrawl(id);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
+
+  // Polling replaces the crawl object, so key the field list on its names.
+  const fieldKey = crawl?.settings.fields.map((field) => field.name).join("\n");
+  const fieldNames = useMemo(
+    () => (fieldKey ? fieldKey.split("\n") : []),
+    [fieldKey],
+  );
+  const view = useResultsView(fieldNames);
+  const rows = useMemo(
+    () => viewResults(results, fieldNames, view.options),
+    [results, fieldNames, view.options],
+  );
+  const filtered = isFiltered(view.options);
 
   if (error?.notFound) {
     return (
@@ -51,7 +66,6 @@ function CrawlDetail({ id }: { id: string }) {
   }
 
   const active = isActive(crawl.status);
-  const fieldNames = crawl.settings.fields.map((field) => field.name);
 
   const onStop = async () => {
     setStopping(true);
@@ -64,16 +78,18 @@ function CrawlDetail({ id }: { id: string }) {
     }
   };
 
+  // With a search or filter on, export what's shown, in the order shown.
+  const exported = filtered ? rows : results;
   const exportAs = (format: "csv" | "json") => {
-    const name = `crawl-${hostOf(crawl.settings.startUrls[0] ?? "")}-${crawl.createdAt.slice(0, 10)}`;
+    const name = `crawl-${hostOf(crawl.settings.startUrls[0] ?? "")}-${crawl.createdAt.slice(0, 10)}${filtered ? "-filtered" : ""}`;
     if (format === "csv") {
       downloadFile(
         `${name}.csv`,
-        toCsv(results, fieldNames),
+        toCsv(exported, fieldNames),
         "text/csv;charset=utf-8",
       );
     } else {
-      downloadFile(`${name}.json`, toJson(results), "application/json");
+      downloadFile(`${name}.json`, toJson(exported), "application/json");
     }
   };
 
@@ -152,16 +168,22 @@ function CrawlDetail({ id }: { id: string }) {
           <h2 id="results" className="text-xl font-bold tracking-tight">
             Results
           </h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {filtered && results.length > 0 && (
+              <span className="text-sm text-muted" aria-live="polite">
+                Exports the {exported.length} matching{" "}
+                {exported.length === 1 ? "page" : "pages"}
+              </span>
+            )}
             <Button
               onClick={() => exportAs("csv")}
-              disabled={results.length === 0}
+              disabled={exported.length === 0}
             >
               Export CSV
             </Button>
             <Button
               onClick={() => exportAs("json")}
-              disabled={results.length === 0}
+              disabled={exported.length === 0}
             >
               Export JSON
             </Button>
@@ -169,7 +191,11 @@ function CrawlDetail({ id }: { id: string }) {
         </div>
         <ResultsTable
           results={results}
+          rows={rows}
           fieldNames={fieldNames}
+          options={view.options}
+          onChange={view.update}
+          onClearFilters={view.clearFilters}
           emptyMessage={
             active
               ? "Waiting for the first page…"
