@@ -7,9 +7,15 @@ export interface SignInPageProps {
   onSignIn: (token: string) => Promise<void>;
   /** Set when the app signed the person out because their token stopped working. */
   tokenRejected: boolean;
+  /** Offered when the server hands out guest keys. */
+  onContinueAsGuest?: () => void;
 }
 
-export function SignInPage({ onSignIn, tokenRejected }: SignInPageProps) {
+export function SignInPage({
+  onSignIn,
+  tokenRejected,
+  onContinueAsGuest,
+}: SignInPageProps) {
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -90,10 +96,23 @@ export function SignInPage({ onSignIn, tokenRejected }: SignInPageProps) {
         {checking ? "Signing in…" : "Sign in"}
       </Button>
 
-      <p className="mt-6 border-t border-line pt-4 text-sm text-muted">
-        No token yet? Ask the person who runs this crawler to create one for
-        you.
-      </p>
+      {onContinueAsGuest ? (
+        <p className="mt-6 border-t border-line pt-4 text-sm text-muted">
+          No token? You don't need one.{" "}
+          <button
+            type="button"
+            onClick={onContinueAsGuest}
+            className="font-semibold text-signal underline-offset-2 hover:underline"
+          >
+            Continue as a guest
+          </button>
+        </p>
+      ) : (
+        <p className="mt-6 border-t border-line pt-4 text-sm text-muted">
+          No token yet? Ask the person who runs this crawler to create one for
+          you.
+        </p>
+      )}
     </form>
   );
 }

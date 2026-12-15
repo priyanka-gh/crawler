@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { UserEntry } from "./users/store.ts";
@@ -18,6 +19,13 @@ export interface ServerConfig {
    * database on every start; null leaves them to `npm run users`.
    */
   users: UserEntry[] | null;
+  /** Let anyone use the crawler with a guest key made on their first visit. */
+  guestAccess: boolean;
+  /**
+   * Signs guest keys. Set SECRET so keys survive restarts; without it a random
+   * one is made, and guests get new keys after each restart.
+   */
+  secret: string;
 }
 
 export interface CrawlerConfig {
@@ -44,6 +52,8 @@ export interface Limits {
   activeCrawlsTotal: number;
   /** Largest page limit a crawl may ask for. */
   maxPagesPerCrawl: number;
+  /** Guest keys one IP address can get in an hour. */
+  guestKeysPerIpPerHour: number;
 }
 
 export const DEFAULT_CRAWLER_CONFIG: CrawlerConfig = {
@@ -59,6 +69,7 @@ export const DEFAULT_LIMITS: Limits = {
   crawlsPerUserPerDay: 50,
   activeCrawlsTotal: 10,
   maxPagesPerCrawl: 1000,
+  guestKeysPerIpPerHour: 5,
 };
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -130,7 +141,13 @@ export function loadConfig(env = process.env): ServerConfig {
         env.LIMIT_MAX_PAGES_PER_CRAWL,
         DEFAULT_LIMITS.maxPagesPerCrawl,
       ),
+      guestKeysPerIpPerHour: positiveInt(
+        env.LIMIT_GUEST_KEYS_PER_IP_PER_HOUR,
+        DEFAULT_LIMITS.guestKeysPerIpPerHour,
+      ),
     },
     users: parseUsers(env.CRAWLER_USERS),
+    guestAccess: env.GUEST_ACCESS === "true",
+    secret: env.SECRET || randomBytes(32).toString("hex"),
   };
 }

@@ -81,6 +81,13 @@ describe("sign-in list from CRAWLER_USERS", () => {
       users.list().find((user) => user.name === "bo")?.revokedAt,
     ).not.toBeNull();
 
+    // Guests aren't on the list, and syncing leaves them alone.
+    const guest = users.ensureGuest("abc", "crw_g.abc.sig");
+    expect(guest).toMatchObject({ name: "guest-abc", guest: true });
+    users.syncFrom([{ name: "ann", tokenHash: hashToken(ann2) }]);
+    expect(users.findByToken("crw_g.abc.sig")?.id).toBe(guest.id);
+    expect(users.ensureGuest("abc", "crw_g.abc.sig").id).toBe(guest.id);
+
     // Listing someone again re-enables them.
     users.syncFrom([{ name: "bo", tokenHash: hashToken(bo) }]);
     expect(users.findByToken(bo)?.name).toBe("bo");

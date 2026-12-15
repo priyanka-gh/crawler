@@ -5,24 +5,31 @@ import { AccountMenu, SignInPage, useSession } from "@/features/auth";
 
 /** The app's frame: the pages for someone signed in, otherwise the sign-in form. */
 export function Shell() {
-  const { session, signIn, signOut, retry } = useSession();
+  const { session, signIn, signOut, retry, continueAsGuest } = useSession();
 
   return (
     <AppLayout
       account={
         session.status === "signed-in" && (
-          <AccountMenu name={session.name} onSignOut={signOut} />
+          <AccountMenu
+            name={session.name}
+            guest={session.guest}
+            onSignOut={signOut}
+          />
         )
       }
     >
       {session.status === "signed-in" && <Outlet />}
       {session.status === "checking" && (
-        <p className="text-muted">Signing in…</p>
+        <p className="text-muted">Getting things ready…</p>
       )}
       {session.status === "signed-out" && (
         <SignInPage
           onSignIn={signIn}
           tokenRejected={session.reason === "token-rejected"}
+          onContinueAsGuest={
+            session.guestAvailable ? () => void continueAsGuest() : undefined
+          }
         />
       )}
       {session.status === "unreachable" && (

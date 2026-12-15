@@ -19,6 +19,87 @@ afterEach(async () => {
   open = [];
 });
 
+describe("guest access", () => {
+  it("is off unless turned on", async () => {
+    const { call } = await newApp();
+    const response = await call("POST", "/api/guest", { as: null });
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/Guest access is off/);
+  });
+
+  it("gives anyone a working key whose crawls are private to it", async () => {
+    const { call, waitForEnd } = await newApp({ guestAccess: true });
+    const first = await call("POST", "/api/guest", { as: null });
+    expect(first.status).toBe(201);
+    const guest = first.body.token as string;
+    expect(guest).toMatch(/^crw_g\./);
+
+    expect((await call("GET", "/api/me", { as: guest })).body).toEqual({
+      name: "Guest",
+      guest: true,
+    });
+
+    const started = await call("POST", "/api/crawls", {
+      as: guest,
+      body: { startUrls: [`${site.base}/`], maxDepth: 0, delayMs: 0 },
+    });
+    expect(started.status).toBe(201);
+    expect((await waitForEnd(started.body.id, guest)).status).toBe("completed");
+
+    const other = (await call("POST", "/api/guest", { as: null })).body.token;
+    expect(
+      (await call("GET", `/api/crawls/${started.body.id}`, { as: other }))
+        .status,
+    ).toBe(404);
+    expect((await call("GET", "/api/crawls", { as: other })).body).toEqual({
+      items: [],
+    });
+    expect(
+      (await call("GET", `/api/crawls/${started.body.id}`, { as: "alice" }))
+        .status,
+    ).toBe(404);
+  });
+
+  it("refuses forged or altered keys", async () => {
+    const { call } = await newApp({ guestAccess: true });
+    const guest = (await call("POST", "/api/guest", { as: null })).body
+      .token as string;
+    const [prefix, id, signature] = guest.split(".");
+    const altered = [
+      `${prefix}.${id}.${signature.slice(0, -1)}${signature.endsWith("A") ? "B" : "A"}`,
+      `${prefix}.${id.slice(0, -1)}${id.endsWith("A") ? "B" : "A"}.${signature}`,
+      `${prefix}.${id}`,
+      `${guest}.extra`,
+      "crw_g.",
+    ];
+    for (const token of altered) {
+      expect((await call("GET", "/api/me", { as: token })).status).toBe(401);
+    }
+  });
+
+  it("limits how many keys one address can get", async () => {
+    const { call } = await newApp({
+      guestAccess: true,
+      limits: { guestKeysPerIpPerHour: 2 },
+    });
+    expect((await call("POST", "/api/guest", { as: null })).status).toBe(201);
+    expect((await call("POST", "/api/guest", { as: null })).status).toBe(201);
+    const third = await call("POST", "/api/guest", { as: null });
+    expect(third.status).toBe(429);
+    expect(third.body.message).toMatch(/Too many guest keys/);
+  });
+
+  it("keeps keys working after the database is wiped", async () => {
+    const before = await newApp({ guestAccess: true });
+    const guest = (await before.call("POST", "/api/guest", { as: null })).body
+      .token;
+    const after = await newApp({ guestAccess: true }); // fresh database, same secret
+    expect((await after.call("GET", "/api/me", { as: guest })).status).toBe(
+      200,
+    );
+  });
+});
+
 describe("sign-in", () => {
   it("lets anyone check health", async () => {
     const { call } = await newApp();
@@ -44,9 +125,13 @@ describe("sign-in", () => {
 
   it("says who is signed in", async () => {
     const { call } = await newApp();
-    expect((await call("GET", "/api/me")).body).toEqual({ name: "alice" });
+    expect((await call("GET", "/api/me")).body).toEqual({
+      name: "alice",
+      guest: false,
+    });
     expect((await call("GET", "/api/me", { as: "bob" })).body).toEqual({
       name: "bob",
+      guest: false,
     });
   });
 });

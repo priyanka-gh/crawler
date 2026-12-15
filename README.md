@@ -69,34 +69,42 @@ HOST=0.0.0.0 PORT=3000 npm start
 - Leave `CRAWLER_ALLOW_PRIVATE_NETWORKS` unset. Then crawls can't reach loopback, private networks or cloud metadata addresses. The check runs after DNS lookup and on every redirect, so a public name that points inside your network is refused too.
 - Every response carries a strict Content-Security-Policy and other security headers.
 
+### Guest access
+
+Set `GUEST_ACCESS=true` to let anyone use the crawler without being given a token. Their browser gets a guest key on the first visit, and their crawls are private to that key. Guest keys are signed with `SECRET`, not stored, so set `SECRET` to a long random value to keep them valid across restarts. One address can get `LIMIT_GUEST_KEYS_PER_IP_PER_HOUR` keys an hour (5 by default); the other limits apply to guests as to everyone.
+
+People with a token can still sign in from the "Sign in with a token" link.
+
 ### On Render's free plan
 
-`render.yaml` sets this up as a free Render web service. The free plan has no disk that survives a restart, and it sleeps after 15 minutes without visitors (the next visit waits about a minute). So:
+`render.yaml` sets this up as a free Render web service with guest access on. The free plan has no disk that survives a restart, and it sleeps after 15 minutes without visitors (the next visit waits about a minute). So:
 
-- Crawls and their results are wiped whenever it sleeps or restarts. Export a CSV when a crawl finishes.
-- Who can sign in is kept in the `CRAWLER_USERS` setting instead of the database. Make an entry with `npm run users -- key <name>`: it prints the token to hand over and a `name:hash` line for the setting. Separate people with commas. Remove someone's entry to sign them out.
+- Crawls and their results are wiped whenever it sleeps or restarts. Export a CSV when a crawl finishes. Guest keys keep working.
+- Tokens you hand out live in the `CRAWLER_USERS` setting instead of the database. Make an entry with `npm run users -- key <name>`: it prints the token to hand over and a `name:hash` line for the setting. Separate people with commas. Remove someone's entry to sign them out.
 
-To deploy: push the repo to GitHub, then in Render choose New → Blueprint, pick the repo and paste the `CRAWLER_USERS` value when asked.
+To deploy: push the repo to GitHub, then in Render choose New → Blueprint and pick the repo.
 
 ### Limits
 
-| Setting                         | Default | What it limits                       |
-| ------------------------------- | ------- | ------------------------------------ |
-| `LIMIT_ACTIVE_CRAWLS_PER_USER`  | 2       | Crawls one person runs at once       |
-| `LIMIT_CRAWLS_PER_USER_PER_DAY` | 50      | Crawls one person starts in 24 hours |
-| `LIMIT_ACTIVE_CRAWLS_TOTAL`     | 10      | Crawls running at once for everyone  |
-| `LIMIT_MAX_PAGES_PER_CRAWL`     | 1000    | The page limit a crawl may ask for   |
+| Setting                            | Default | What it limits                       |
+| ---------------------------------- | ------- | ------------------------------------ |
+| `LIMIT_ACTIVE_CRAWLS_PER_USER`     | 2       | Crawls one person runs at once       |
+| `LIMIT_CRAWLS_PER_USER_PER_DAY`    | 50      | Crawls one person starts in 24 hours |
+| `LIMIT_ACTIVE_CRAWLS_TOTAL`        | 10      | Crawls running at once for everyone  |
+| `LIMIT_MAX_PAGES_PER_CRAWL`        | 1000    | The page limit a crawl may ask for   |
+| `LIMIT_GUEST_KEYS_PER_IP_PER_HOUR` | 5       | Guest keys one address gets an hour  |
 
 Hitting a per-person limit answers 429; the server-wide limit answers 503. Both explain what to do in the message.
 
 ## API
 
-Every endpoint except `/api/health` needs `Authorization: Bearer <token>`.
+Every endpoint except `/api/health` and `/api/guest` needs `Authorization: Bearer <token>` (a token or a guest key).
 
 | Method | Path                      | Purpose                                        |
 | ------ | ------------------------- | ---------------------------------------------- |
 | GET    | `/api/health`             | Liveness check                                 |
 | GET    | `/api/me`                 | Who the token belongs to                       |
+| POST   | `/api/guest`              | A new guest key, when guest access is on       |
 | POST   | `/api/crawls`             | Start a crawl (body below); it runs at once    |
 | GET    | `/api/crawls`             | List your crawls, newest first                 |
 | GET    | `/api/crawls/:id`         | One crawl's status and page count              |

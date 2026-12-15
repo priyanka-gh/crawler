@@ -6,6 +6,8 @@ export interface User {
   name: string;
   createdAt: string;
   revokedAt: string | null;
+  /** Signed in with a guest key rather than a token they were given. */
+  guest: boolean;
 }
 
 interface UserRow {
@@ -16,6 +18,8 @@ interface UserRow {
 }
 
 const TOKEN_PREFIX = "crw_";
+/** Guest users' ids start with this; their keys are checked by GuestKeys. */
+const GUEST_ID_PREFIX = "guest:";
 
 /** Tokens carry 256 random bits, so a plain SHA-256 is enough to store them safely. */
 export function hashToken(token: string): string {
@@ -48,6 +52,7 @@ export class UserStore {
       name,
       createdAt: new Date().toISOString(),
       revokedAt: null,
+      guest: false,
     };
     this.db
       .prepare(
@@ -106,13 +111,33 @@ export class UserStore {
         upsert.run(randomUUID(), name, tokenHash, now);
       }
       for (const user of this.list()) {
-        if (!listed.has(user.name)) revoke.run(now, user.name);
+        if (!user.guest && !listed.has(user.name)) revoke.run(now, user.name);
       }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /**
+   * The user for a guest key that GuestKeys has already verified, created on
+   * first use (and again after the database is wiped).
+   */
+  ensureGuest(guestId: string, token: string): User {
+    const id = GUEST_ID_PREFIX + guestId;
+    this.db
+      .prepare(
+        `INSERT INTO users (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(id, `guest-${guestId}`, hashToken(token), new Date().toISOString());
+    const row = this.db
+      .prepare(
+        `SELECT id, name, created_at, revoked_at FROM users WHERE id = ?`,
+      )
+      .get(id) as unknown as UserRow;
+    return toUser(row);
   }
 
   /** The active user a token belongs to, if any. */
@@ -143,5 +168,6 @@ function toUser(row: UserRow): User {
     name: row.name,
     createdAt: row.created_at,
     revokedAt: row.revoked_at,
+    guest: row.id.startsWith(GUEST_ID_PREFIX),
   };
 }

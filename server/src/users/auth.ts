@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { GuestKeys, RateLimiter } from "./guests.ts";
 import type { User, UserStore } from "./store.ts";
 
 declare module "fastify" {
@@ -8,13 +9,39 @@ declare module "fastify" {
 }
 
 /** API paths anyone may call without signing in. */
-const PUBLIC_PATHS = new Set(["/api/health"]);
+const PUBLIC_PATHS = new Set(["/api/health", "/api/guest"]);
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export interface AuthOptions {
+  /** Hand out guest keys to anyone who asks. */
+  guestAccess: boolean;
+  /** Signs guest keys. */
+  secret: string;
+  guestKeysPerIpPerHour: number;
+}
 
 /**
  * Every /api request except the public ones must carry
- * `Authorization: Bearer <token>` for an active user.
+ * `Authorization: Bearer <token>`: a token given to an active user, or a guest
+ * key when guest access is on.
  */
-export function registerAuth(app: FastifyInstance, users: UserStore) {
+export function registerAuth(
+  app: FastifyInstance,
+  users: UserStore,
+  options: AuthOptions,
+) {
+  const guests = options.guestAccess ? new GuestKeys(options.secret) : null;
+  // Best effort: behind a proxy the IP is only as good as TRUST_PROXY makes it.
+  const guestLimiter = new RateLimiter(options.guestKeysPerIpPerHour, HOUR_MS);
+
+  const findUser = (token: string): User | undefined => {
+    const user = users.findByToken(token);
+    if (user || !guests) return user;
+    const guestId = guests.verify(token);
+    return guestId ? users.ensureGuest(guestId, token) : undefined;
+  };
+
   app.decorateRequest("user", null);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -22,7 +49,7 @@ export function registerAuth(app: FastifyInstance, users: UserStore) {
     if (!path.startsWith("/api/") || PUBLIC_PATHS.has(path)) return;
 
     const match = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "");
-    const user = match ? users.findByToken(match[1]) : undefined;
+    const user = match ? findUser(match[1]) : undefined;
     if (!user) {
       return reply
         .code(401)
@@ -37,7 +64,28 @@ export function registerAuth(app: FastifyInstance, users: UserStore) {
     request.user = user;
   });
 
-  app.get("/api/me", async (request) => ({ name: currentUser(request).name }));
+  app.get("/api/me", async (request) => {
+    const user = currentUser(request);
+    return { name: user.guest ? "Guest" : user.name, guest: user.guest };
+  });
+
+  app.post("/api/guest", async (request, reply) => {
+    if (!guests) {
+      return reply.code(404).send({
+        error: "Not Found",
+        message:
+          "Guest access is off on this server. Sign in with an access token.",
+      });
+    }
+    if (!guestLimiter.allow(request.ip)) {
+      return reply.code(429).send({
+        error: "Too Many Requests",
+        message:
+          "Too many guest keys from your network this hour. Try again later.",
+      });
+    }
+    return reply.code(201).send({ token: guests.issue() });
+  });
 }
 
 /** The signed-in user; only call from routes behind the auth hook. */

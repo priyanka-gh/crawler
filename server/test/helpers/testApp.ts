@@ -24,7 +24,11 @@ export function tempDatabase() {
 
 export function testConfig(
   databasePath: string,
-  overrides: { allowPrivateNetworks?: boolean; limits?: Partial<Limits> } = {},
+  overrides: {
+    allowPrivateNetworks?: boolean;
+    limits?: Partial<Limits>;
+    guestAccess?: boolean;
+  } = {},
 ): ServerConfig {
   return {
     port: 0,
@@ -41,6 +45,8 @@ export function testConfig(
     },
     limits: { ...DEFAULT_LIMITS, ...overrides.limits },
     users: null,
+    guestAccess: overrides.guestAccess ?? false,
+    secret: "test-secret",
   };
 }
 

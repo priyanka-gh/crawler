@@ -68,7 +68,11 @@ export function buildApp(
   });
 
   app.get("/api/health", async () => ({ status: "ok" }));
-  registerAuth(app, users);
+  registerAuth(app, users, {
+    guestAccess: config.guestAccess,
+    secret: config.secret,
+    guestKeysPerIpPerHour: config.limits.guestKeysPerIpPerHour,
+  });
   registerCrawlRoutes(app, {
     store,
     runner,

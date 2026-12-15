@@ -6,6 +6,8 @@
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "";
 const TOKEN_KEY = "crawler.accessToken";
+/** This browser's guest key, kept so returning to guest mode finds old crawls. */
+const GUEST_KEY = "crawler.guestKey";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,17 +24,24 @@ const UNREACHABLE =
 
 // ---------------------------------------------------------------- the token
 
-type SignOutReason = "signed-out" | "token-rejected";
+/**
+ * signed-out: the person chose to. token-rejected: the server stopped accepting
+ * their token. guest-rejected: the same for a guest key, which is replaced
+ * without bothering them.
+ */
+export type SignOutReason = "signed-out" | "token-rejected" | "guest-rejected";
 let signOutReason: SignOutReason | null = null;
 const listeners = new Set<() => void>();
 
-function readToken(): string | null {
+function read(key: string): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null; // storage blocked: behave as signed out
   }
 }
+
+const readToken = () => read(TOKEN_KEY);
 
 /** The saved token, kept in this browser until sign-out. */
 export const tokenStore = {
@@ -46,8 +55,15 @@ export const tokenStore = {
   },
   clear(reason: SignOutReason) {
     localStorage.removeItem(TOKEN_KEY);
+    if (reason === "guest-rejected") localStorage.removeItem(GUEST_KEY);
     signOutReason = reason;
     listeners.forEach((listener) => listener());
+  },
+  guestKey: () => read(GUEST_KEY),
+  /** Saves a guest key and signs in with it. */
+  setGuest(token: string) {
+    localStorage.setItem(GUEST_KEY, token);
+    tokenStore.set(token);
   },
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -96,7 +112,9 @@ export async function apiRequest<T>(
       : null;
   if (response.status === 401 && token === undefined && bearer) {
     // The saved token stopped working (revoked or replaced): sign out.
-    tokenStore.clear("token-rejected");
+    tokenStore.clear(
+      bearer === read(GUEST_KEY) ? "guest-rejected" : "token-rejected",
+    );
   }
   // The dev proxy answers 5xx with no JSON when the server is down.
   if (!message && response.status >= 500) throw new ApiError(0, UNREACHABLE);
