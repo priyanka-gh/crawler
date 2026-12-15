@@ -18,12 +18,18 @@ interface UserRow {
 const TOKEN_PREFIX = "crw_";
 
 /** Tokens carry 256 random bits, so a plain SHA-256 is enough to store them safely. */
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function newToken(): string {
+export function newToken(): string {
   return TOKEN_PREFIX + randomBytes(32).toString("base64url");
+}
+
+/** A user given by name and token hash, as listed in CRAWLER_USERS. */
+export interface UserEntry {
+  name: string;
+  tokenHash: string;
 }
 
 /** People who can sign in, each with one access token. Only token hashes are stored. */
@@ -70,6 +76,43 @@ export class UserStore {
       )
       .run(new Date().toISOString(), name);
     return Number(result.changes) > 0;
+  }
+
+  /**
+   * Makes the given list the complete set of people who can sign in: listed
+   * users are added or given their listed token, everyone else is revoked.
+   * For hosts that wipe the database on restart, where the list lives in a setting.
+   */
+  syncFrom(entries: UserEntry[]): void {
+    const now = new Date().toISOString();
+    const freeHash = this.db.prepare(
+      `UPDATE users SET token_hash = 'released:' || id, revoked_at = COALESCE(revoked_at, ?)
+       WHERE token_hash = ? AND name <> ?`,
+    );
+    const upsert = this.db.prepare(
+      `INSERT INTO users (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET token_hash = excluded.token_hash, revoked_at = NULL`,
+    );
+    const revoke = this.db.prepare(
+      `UPDATE users SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL`,
+    );
+    const listed = new Set(entries.map((entry) => entry.name));
+
+    this.db.exec("BEGIN");
+    try {
+      for (const { name, tokenHash } of entries) {
+        // A hash moved to a different name: the old holder loses it.
+        freeHash.run(now, tokenHash, name);
+        upsert.run(randomUUID(), name, tokenHash, now);
+      }
+      for (const user of this.list()) {
+        if (!listed.has(user.name)) revoke.run(now, user.name);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** The active user a token belongs to, if any. */

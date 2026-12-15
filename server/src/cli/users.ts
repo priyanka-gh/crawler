@@ -1,7 +1,7 @@
 // Manage who can sign in. Run with: npm run users -- <command> [name]
 import { loadConfig } from "../config.ts";
 import { openDatabase } from "../db.ts";
-import { UserStore } from "../users/store.ts";
+import { hashToken, newToken, UserStore } from "../users/store.ts";
 
 const USAGE = `Manage access tokens.
 
@@ -9,13 +9,13 @@ const USAGE = `Manage access tokens.
   npm run users -- rotate <name>   Replace a user's token (the old one stops working)
   npm run users -- revoke <name>   Stop a user's token from working
   npm run users -- list            List users
+  npm run users -- key <name>      Make a token for a hosted server's CRAWLER_USERS
+                                   setting (doesn't touch the local database)
 
 Tokens are shown once. Only a hash is stored, so a lost token can't be
 recovered: rotate it instead.`;
 
 const [command, name] = process.argv.slice(2);
-const db = openDatabase(loadConfig().databasePath);
-const users = new UserStore(db);
 
 function requireName(): string {
   if (!name?.trim()) {
@@ -24,6 +24,24 @@ function requireName(): string {
   }
   return name.trim();
 }
+
+if (command === "key") {
+  const who = requireName();
+  if (/[:,]/.test(who)) {
+    console.error("Names can't contain a colon or a comma.");
+    process.exit(1);
+  }
+  const token = newToken();
+  printToken(who, token);
+  console.log(
+    `Add this to the server's CRAWLER_USERS setting (separate people with commas):\n`,
+  );
+  console.log(`  ${who}:${hashToken(token)}\n`);
+  process.exit(0);
+}
+
+const db = openDatabase(loadConfig().databasePath);
+const users = new UserStore(db);
 
 function printToken(who: string, token: string) {
   console.log(

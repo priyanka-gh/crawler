@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { CrawlStore } from "../src/crawls/store.ts";
 import { openDatabase } from "../src/db.ts";
-import { UserStore } from "../src/users/store.ts";
+import { parseUsers } from "../src/config.ts";
+import { hashToken, newToken, UserStore } from "../src/users/store.ts";
 import { startFixtureSite, type FixtureSite } from "./helpers/fixtureSite.ts";
 import { addUsers, tempDatabase, testConfig } from "./helpers/testApp.ts";
 
@@ -34,6 +35,75 @@ describe("UserStore", () => {
     expect(users.findByToken(second!)).toBeUndefined();
     expect(users.revoke("erin")).toBe(false);
     expect(users.rotate("nobody")).toBeNull();
+  });
+});
+
+describe("sign-in list from CRAWLER_USERS", () => {
+  it("parses name:hash pairs and rejects anything else", () => {
+    const hash = "a".repeat(64);
+    expect(parseUsers(undefined)).toBeNull();
+    expect(parseUsers("  ")).toBeNull();
+    expect(parseUsers(` ann : ${hash.toUpperCase()} ,`)).toEqual([
+      { name: "ann", tokenHash: hash },
+    ]);
+    expect(() => parseUsers("ann")).toThrow(/name:hash/);
+    expect(() => parseUsers("ann:crw_rawtoken")).toThrow(/64-character/);
+    expect(() => parseUsers(`ann:${hash},ann:${"b".repeat(64)}`)).toThrow(
+      /twice/,
+    );
+    expect(() => parseUsers(`ann:${hash},bo:${hash}`)).toThrow(/same token/);
+  });
+
+  it("makes the list the complete set of people who can sign in", () => {
+    const users = new UserStore(openDatabase(":memory:"));
+    const { token: local } = users.add("local");
+    const ann = newToken();
+    const bo = newToken();
+
+    users.syncFrom([
+      { name: "ann", tokenHash: hashToken(ann) },
+      { name: "bo", tokenHash: hashToken(bo) },
+    ]);
+    expect(users.findByToken(ann)?.name).toBe("ann");
+    expect(users.findByToken(bo)?.name).toBe("bo");
+    expect(users.findByToken(local)).toBeUndefined();
+
+    // A new token for ann, bo removed, and bo's old token handed to cy.
+    const ann2 = newToken();
+    users.syncFrom([
+      { name: "ann", tokenHash: hashToken(ann2) },
+      { name: "cy", tokenHash: hashToken(bo) },
+    ]);
+    expect(users.findByToken(ann)).toBeUndefined();
+    expect(users.findByToken(ann2)?.name).toBe("ann");
+    expect(users.findByToken(bo)?.name).toBe("cy");
+    expect(
+      users.list().find((user) => user.name === "bo")?.revokedAt,
+    ).not.toBeNull();
+
+    // Listing someone again re-enables them.
+    users.syncFrom([{ name: "bo", tokenHash: hashToken(bo) }]);
+    expect(users.findByToken(bo)?.name).toBe("bo");
+  });
+
+  it("lets listed people sign in to a server with an empty database", async () => {
+    const db = tempDatabase();
+    const token = newToken();
+    const app = buildApp({
+      ...testConfig(db.path),
+      users: [{ name: "ann", tokenHash: hashToken(token) }],
+    });
+    try {
+      const me = await app.inject({
+        url: "/api/me",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(me.statusCode).toBe(200);
+      expect(me.json().name).toBe("ann");
+    } finally {
+      await app.close();
+      db.remove();
+    }
   });
 });
 

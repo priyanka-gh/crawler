@@ -1,0 +1,21 @@
+# Render Blueprint: free web service that builds the app and runs the server.
+# The free plan has no persistent disk, so the database starts empty after every
+# restart or sleep. Who can sign in comes from CRAWLER_USERS instead.
+services:
+  - type: web
+    name: crawler
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "true"
+      # name:hash pairs from `npm run users -- key <name>`, separated by commas.
+      # Set in the Render dashboard; it's asked for when the Blueprint is created.
+      - key: CRAWLER_USERS
+        sync: false

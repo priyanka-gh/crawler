@@ -40,6 +40,7 @@ export function testConfig(
       allowPrivateNetworks: overrides.allowPrivateNetworks ?? true,
     },
     limits: { ...DEFAULT_LIMITS, ...overrides.limits },
+    users: null,
   };
 }
 

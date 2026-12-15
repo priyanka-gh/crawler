@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { UserEntry } from "./users/store.ts";
 
 export interface ServerConfig {
   port: number;
@@ -12,6 +13,11 @@ export interface ServerConfig {
   staticDir: string | null;
   crawler: CrawlerConfig;
   limits: Limits;
+  /**
+   * Who can sign in, from CRAWLER_USERS. When set, it replaces the users in the
+   * database on every start; null leaves them to `npm run users`.
+   */
+  users: UserEntry[] | null;
 }
 
 export interface CrawlerConfig {
@@ -64,6 +70,36 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return number;
 }
 
+/**
+ * Reads CRAWLER_USERS: comma-separated `name:tokenHash` pairs, as printed by
+ * `npm run users -- key <name>`.
+ */
+export function parseUsers(value: string | undefined): UserEntry[] | null {
+  if (value === undefined || value.trim() === "") return null;
+  const entries: UserEntry[] = [];
+  for (const part of value.split(",")) {
+    if (part.trim() === "") continue;
+    const match = /^\s*([^:]+?)\s*:\s*([0-9a-f]{64})\s*$/i.exec(part);
+    if (!match) {
+      throw new Error(
+        `CRAWLER_USERS: expected "name:hash" with a 64-character hash, got "${part.trim().slice(0, 40)}". Make entries with: npm run users -- key <name>`,
+      );
+    }
+    const [, name, hash] = match;
+    const tokenHash = hash.toLowerCase();
+    if (entries.some((entry) => entry.name === name)) {
+      throw new Error(`CRAWLER_USERS lists "${name}" twice.`);
+    }
+    if (entries.some((entry) => entry.tokenHash === tokenHash)) {
+      throw new Error(
+        `CRAWLER_USERS gives "${name}" the same token as someone else.`,
+      );
+    }
+    entries.push({ name, tokenHash });
+  }
+  return entries;
+}
+
 export function loadConfig(env = process.env): ServerConfig {
   const staticDir = env.STATIC_DIR ?? "dist";
   return {
@@ -95,5 +131,6 @@ export function loadConfig(env = process.env): ServerConfig {
         DEFAULT_LIMITS.maxPagesPerCrawl,
       ),
     },
+    users: parseUsers(env.CRAWLER_USERS),
   };
 }

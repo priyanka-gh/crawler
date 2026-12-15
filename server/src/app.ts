@@ -42,6 +42,14 @@ export function buildApp(
   const store = new CrawlStore(db);
   const runner = new CrawlRunner(store, config.crawler, app.log);
 
+  if (config.users) {
+    users.syncFrom(config.users);
+    app.log.info(
+      { count: config.users.length },
+      "sign-in list loaded from CRAWLER_USERS",
+    );
+  }
+
   const interrupted = store.failInterrupted();
   if (interrupted > 0) {
     app.log.warn({ count: interrupted }, "marked interrupted crawls as failed");

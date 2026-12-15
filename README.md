@@ -65,8 +65,18 @@ HOST=0.0.0.0 PORT=3000 npm start
 - Needs Node 22.19 or newer. The server runs its TypeScript directly, so there is no server build step.
 - Put it behind a reverse proxy that terminates HTTPS, and set `TRUST_PROXY=true` so logs show real client IPs. Tokens travel in a header, so plain HTTP would expose them.
 - Keep `data/` (the SQLite database) on persistent storage and back it up.
+- Or set `CRAWLER_USERS` (see below) to manage who can sign in through a setting; it replaces the database's users on every start.
 - Leave `CRAWLER_ALLOW_PRIVATE_NETWORKS` unset. Then crawls can't reach loopback, private networks or cloud metadata addresses. The check runs after DNS lookup and on every redirect, so a public name that points inside your network is refused too.
 - Every response carries a strict Content-Security-Policy and other security headers.
+
+### On Render's free plan
+
+`render.yaml` sets this up as a free Render web service. The free plan has no disk that survives a restart, and it sleeps after 15 minutes without visitors (the next visit waits about a minute). So:
+
+- Crawls and their results are wiped whenever it sleeps or restarts. Export a CSV when a crawl finishes.
+- Who can sign in is kept in the `CRAWLER_USERS` setting instead of the database. Make an entry with `npm run users -- key <name>`: it prints the token to hand over and a `name:hash` line for the setting. Separate people with commas. Remove someone's entry to sign them out.
+
+To deploy: push the repo to GitHub, then in Render choose New → Blueprint, pick the repo and paste the `CRAWLER_USERS` value when asked.
 
 ### Limits
 
