@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { inputClass } from "@/components/ui/inputClass";
+import { Select } from "@/components/ui/Select/Select";
 import type { FieldValue, PageResult } from "../../types";
 import { fieldText, isHttpUrl } from "../../utils/format";
 import {
@@ -115,13 +116,13 @@ export function ResultsTable({
           >
             Search in
           </label>
-          <select
+          <Select
             id="results-scope"
             value={options.scope}
             onChange={(event) =>
               change({ scope: event.target.value as SearchScope })
             }
-            className={`${inputClass} mt-1 sm:w-auto`}
+            className="mt-1 sm:w-48"
           >
             <option value="all">Everything</option>
             <option value="url">Page URL</option>
@@ -130,7 +131,7 @@ export function ResultsTable({
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       <p id="results-search-hint" className="mt-1.5 text-sm text-muted">
@@ -157,9 +158,12 @@ export function ResultsTable({
           ))}
         </div>
         {depths.length > 1 && (
-          <label className="flex items-center gap-2 text-sm">
-            <span className="font-semibold">Depth</span>
-            <select
+          <div className="flex items-center gap-2 text-sm">
+            <label htmlFor="results-depth" className="font-semibold">
+              Depth
+            </label>
+            <Select
+              id="results-depth"
               value={options.depth === "all" ? "all" : String(options.depth)}
               onChange={(event) =>
                 change({
@@ -169,7 +173,7 @@ export function ResultsTable({
                       : Number(event.target.value),
                 })
               }
-              className={`${inputClass} w-auto py-1.5`}
+              className="w-24"
             >
               <option value="all">All</option>
               {depths.map((depth) => (
@@ -177,8 +181,8 @@ export function ResultsTable({
                   {depth}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </div>
         )}
         {filtered && (
           <button
@@ -195,7 +199,7 @@ export function ResultsTable({
       </div>
 
       <div className="mt-4 overflow-x-auto rounded-[10px] border border-line bg-panel">
-        <table className="w-full text-left text-sm">
+        <table className="w-full min-w-[44rem] text-left text-sm">
           <thead className="border-b border-line text-muted">
             <tr>
               <SortableHeader
@@ -231,7 +235,7 @@ export function ResultsTable({
           <tbody className="divide-y divide-line">
             {shown.map((result, index) => (
               <tr key={`${result.url}-${index}`} className="align-top">
-                <td className="max-w-[22rem] px-4 py-2.5">
+                <td className="max-w-[22rem] min-w-[14rem] px-4 py-2.5">
                   <PageLink
                     url={result.url}
                     render={(text) => marked(text, "url")}
